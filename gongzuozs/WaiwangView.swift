@@ -90,7 +90,8 @@ struct WaiwangView: View {
                         } label: {
                             Image(systemName: "square.and.arrow.up")
                                 .font(.body)
-                                .foregroundColor(.blue)
+                                // 无结果时直接显示灰色（disabled 只拦点击，不会自动变灰）
+                                .foregroundColor(engine.results.isEmpty ? Color.gray : Color.blue)
                         }
                         .disabled(engine.results.isEmpty)
                     }
@@ -235,6 +236,8 @@ struct WaiwangView: View {
                     }
                 }
             }
+            // 查询行不再撑满整屏：左边收在「删除」两字之后、右边收在「粘贴」两字之前（两字各约 34pt）
+            .padding(.horizontal, 34)
         }
         .padding(.horizontal)
         .padding(.top, 0)

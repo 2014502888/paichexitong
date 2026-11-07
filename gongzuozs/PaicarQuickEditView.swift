@@ -1,14 +1,6 @@
 import SwiftUI
 import UIKit
 
-// 申请配置行卡片在滚动坐标空间里的位置（长按拖动排序时用来算落点）
-private struct QuickRowFrameKey: PreferenceKey {
-    static var defaultValue: [Int: CGRect] { [:] }
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { $1 })
-    }
-}
-
 // MARK: - 快捷申请配置（对应 PaicarQuickEditActivity）
 
 struct PaicarQuickEditView: View {
@@ -26,13 +18,9 @@ struct PaicarQuickEditView: View {
     @State private var toastError = false
     @State private var expanded: [Bool] = []
 
-    // 长按卡片抬头进入排序模式：排序态全部行折叠、勾选圈临时显示蓝色「－」，能按住行上下拖动；
-    // 点右上角「完成」退出，并恢复进入排序前的折叠/展开状态
+    // 长按卡片抬头进入排序模式（同一个界面，不另开页面）：全部行折叠、勾选圈临时显示蓝色「－」，
+    // 每行右侧的展开/删除换成蓝色上/下箭头（第一行只能往下、最后一行只能往上），点右上角「完成」退出
     @State private var sortMode = false
-    @State private var dragIndex: Int? = nil
-    @State private var dragOffset: CGFloat = 0
-    @State private var dropTarget: Int = 0
-    @State private var rowFrames: [Int: CGRect] = [:]
     @State private var expandedBeforeSort: [Bool] = []
 
     private var isDark: Bool { colorScheme == .dark }
@@ -52,9 +40,12 @@ struct PaicarQuickEditView: View {
                     Text("申请配置")
                         .font(.system(size: 18, weight: .bold))
                         .foregroundColor(fg)
-                    Text("（按配置批量创建派车单设置）")
+                    // 排序模式下副标题直接换成操作提示（不另加提示条，避免遮挡或推动第一行）
+                    Text(sortMode
+                         ? "点每行右侧蓝色箭头上下移动，完成后点右上角「完成」"
+                         : "（按配置批量创建派车单设置）")
                         .font(.system(size: 11))
-                        .foregroundColor(hintColor)
+                        .foregroundColor(sortMode ? blue : hintColor)
                 }
                 HStack(spacing: 0) {
                     Button {
@@ -84,13 +75,9 @@ struct PaicarQuickEditView: View {
             .frame(height: 56)
             .background(pageBg)
 
-            // 排序态去掉 ScrollView：行全部折叠后高度很小，且避免与上下拖动手势抢手势
-            if sortMode {
+            // 始终在同一个页面（同一个 ScrollView）里切换，排序态不另开界面、内容不会整体跳动
+            ScrollView {
                 listContent
-            } else {
-                ScrollView {
-                    listContent
-                }
             }
         }
         .background(pageBg)
@@ -117,48 +104,17 @@ struct PaicarQuickEditView: View {
 
     // MARK: 列表
     private var listContent: some View {
-        ZStack(alignment: .top) {
-            VStack(spacing: 0) {
-                if loading {
-                    ProgressView().padding(.top, 120)
-                } else {
-                    ForEach(rows.indices, id: \.self) { i in
-                        rowCard(rows[i], index: i)
-                            // 记录每行在 quickEditList 坐标空间里的位置，拖动时用它算落点
-                            .background(
-                                GeometryReader { geo in
-                                    Color.clear.preference(
-                                        key: QuickRowFrameKey.self,
-                                        value: [i: geo.frame(in: .named("quickEditList"))]
-                                    )
-                                }
-                            )
-                            .offset(y: dragIndex == i ? dragOffset : 0)
-                            .zIndex(dragIndex == i ? 1 : 0)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .stroke(dragIndex == i ? blue : Color.clear, lineWidth: 2)
-                            )
-                    }
-                    .padding(.horizontal, 16)
-
-                    Color.clear.frame(height: 40)
+        VStack(spacing: 0) {
+            if loading {
+                ProgressView().padding(.top, 120)
+            } else {
+                ForEach(rows.indices, id: \.self) { i in
+                    rowCard(rows[i], index: i)
                 }
-            }
-            .coordinateSpace(name: "quickEditList")
-            .onPreferenceChange(QuickRowFrameKey.self) { rowFrames = $0 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
 
-            // 排序提示：排序态常显，拖动时显示目标落点
-            if sortMode {
-                Text(dragIndex != nil
-                     ? "拖到第 \(min(dropTarget + 1, max(rows.count, 1))) 部位置松手"
-                     : "排序模式：按住任意一行上下拖动，点右上角「完成」退出")
-                    .font(.system(size: 12))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(blue))
-                    .padding(.top, 8)
+                Color.clear.frame(height: 40)
             }
         }
         .background(pageBg)
@@ -206,7 +162,31 @@ struct PaicarQuickEditView: View {
                 } else {
                     Spacer()
                 }
-                if !sortMode {
+                if sortMode {
+                    // 排序态：展开箭头与删除按钮隐藏，换成蓝色上/下箭头（第一行只能往下、最后一行只能往上）
+                    Button {
+                        moveRow(index, by: -1)
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(blue)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(index == 0)
+                    .opacity(index == 0 ? 0.3 : 1)
+                    Button {
+                        moveRow(index, by: 1)
+                    } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(blue)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(index >= rows.count - 1)
+                    .opacity(index >= rows.count - 1 ? 0.3 : 1)
+                } else {
                     Button {
                         toggleExpand(index)
                     } label: {
@@ -232,32 +212,6 @@ struct PaicarQuickEditView: View {
                     .onEnded { _ in
                         beginSortMode(index)
                     }
-            )
-            // 排序模式下：按住本行即可上下拖动（只在排序态挂载，平时不影响滚动和点击）
-            .overlay(
-                Group {
-                    if sortMode {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 3, coordinateSpace: .named("quickEditList"))
-                                    .onChanged { drag in
-                                        if dragIndex == nil {
-                                            dragIndex = index
-                                            dragOffset = 0
-                                            dropTarget = index
-                                        }
-                                        guard dragIndex == index else { return }
-                                        dragOffset = drag.translation.height
-                                        updateDropTarget()
-                                    }
-                                    .onEnded { _ in
-                                        guard dragIndex == index else { return }
-                                        finishSort()
-                                    }
-                            )
-                    }
-                }
             )
 
             if showBody {
@@ -335,56 +289,29 @@ struct PaicarQuickEditView: View {
             expanded = Array(repeating: false, count: rows.count)
         }
         sortMode = true
-        dragIndex = nil
-        dragOffset = 0
-        dropTarget = index
     }
 
     /// 退出排序模式：恢复进入排序前的折叠/展开状态
     private func endSortMode() {
         sortMode = false
-        dragIndex = nil
-        dragOffset = 0
-        dropTarget = 0
         if expandedBeforeSort.count == rows.count {
             expanded = expandedBeforeSort
         }
         expandedBeforeSort = []
     }
 
-    /// 用被拖行中心 + 位移，和各行实测位置比较，得到插入位置（0...rows.count）
-    private func updateDropTarget() {
-        guard let d = dragIndex, let f = rowFrames[d] else { return }
-        let y = f.midY + dragOffset
-        var slot = 0
-        for i in 0..<rows.count {
-            guard let r = rowFrames[i] else { continue }
-            if r.midY < y { slot += 1 }
+    /// 排序态：把第 idx 部上移(-1)/下移(+1)一位（数据、折叠状态、待恢复状态一起换位）
+    private func moveRow(_ idx: Int, by delta: Int) {
+        guard sortMode, rows.indices.contains(idx) else { return }
+        let target = idx + delta
+        guard rows.indices.contains(target) else { return }
+        rows.swapAt(idx, target)
+        if expanded.indices.contains(idx), expanded.indices.contains(target) {
+            expanded.swapAt(idx, target)
         }
-        dropTarget = min(max(slot, 0), rows.count)
-    }
-
-    /// 一行拖完：按落点重排（排序模式保持，可继续拖别的行；退出时再恢复折叠状态）
-    private func finishSort() {
-        guard let from = dragIndex else { return }
-        let final = dropTarget > from ? dropTarget - 1 : dropTarget
-        if final != from, rows.indices.contains(from), rows.indices.contains(final) {
-            rows = moveItem(rows, from: from, to: final)
-            expanded = moveItem(expanded, from: from, to: final)
-            expandedBeforeSort = moveItem(expandedBeforeSort, from: from, to: final)
+        if expandedBeforeSort.indices.contains(idx), expandedBeforeSort.indices.contains(target) {
+            expandedBeforeSort.swapAt(idx, target)
         }
-        dragIndex = nil
-        dragOffset = 0
-        dropTarget = 0
-    }
-
-    /// 把 from 位置元素移动到最终下标 to（返回新数组，不依赖 SwiftUI 的 move 扩展）
-    private func moveItem<T>(_ arr: [T], from: Int, to: Int) -> [T] {
-        guard arr.indices.contains(from), from != to else { return arr }
-        var a = arr
-        let item = a.remove(at: from)
-        a.insert(item, at: min(max(to, 0), a.count))
-        return a
     }
 
     private func toggleEnabled(_ idx: Int) {

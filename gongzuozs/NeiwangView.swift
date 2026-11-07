@@ -345,7 +345,8 @@ struct NeiwangView: View {
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                             .font(.body)
-                            .foregroundColor(.blue)
+                            // 无结果时直接显示灰色（disabled 只拦点击，不会自动变灰）
+                            .foregroundColor(engine.results.isEmpty ? Color.gray : Color.blue)
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
@@ -490,6 +491,10 @@ struct NeiwangView: View {
                     }
                 }
             }
+            // 查询行不再撑满整屏：左边收在「删除」两字之后、右边收在「粘贴」两字之前（两字各约 34pt）
+            .padding(.horizontal, 34)
+            // 与上面的「删除/并发/粘贴」那行拉开一点距离（本页 VStack 间距为 0，外网是 10）
+            .padding(.top, 10)
         }
         // 查询行与统计行之间留出一行空白（与外网查询一致）
         .padding(.horizontal).padding(.top, 0).padding(.bottom, 20)
