@@ -108,6 +108,16 @@ struct PaicarDispatchListView: View {
     private var cardBg: Color { isDark ? .black : .white }
     private var blue: Color { Color(red: 0.08, green: 0.28, blue: 0.75) }
 
+    /// 当前 tab 是否为空（数据全部结完/没有可显示的单）
+    private var isEmptyNow: Bool {
+        showFinished ? finishedList.isEmpty : (showBatch ? batchDispatches.isEmpty : (applies.isEmpty && dispatches.isEmpty))
+    }
+
+    /// 空态提示文字（三个 tab 各自一句，位置统一由内容区居中控制）
+    private var emptyReminder: String {
+        showFinished ? "暂无已结单" : (showBatch ? "暂无已分配车辆" : "暂无派车单")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // 全部 | 批量结单 | 已结单 切换
@@ -119,103 +129,113 @@ struct PaicarDispatchListView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
 
-            // 结单 tab 抬头：开始结单按钮居中显示（标题"批量结单（N部）"已去除）+ 下方小字提示（浅色灰/深色灰白）
-            if showBatch {
-                Button("开始结单") {
-                    startBatchFinish()
-                }
-                .font(.system(size: 14, weight: .bold))
-                .foregroundColor(.white)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(batchSelected.isEmpty ? Color.gray.opacity(0.5) : blue))
-                .disabled(batchSelected.isEmpty)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 2)
-                Text("（请选择派车单批量结单）")
-                    .font(.system(size: 12))
-                    .foregroundColor(isDark ? Color.white.opacity(0.6) : Color.gray)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 6)
-            }
-
-            // 胶囊行：待派车/待分配/已分配（只在全部页显示）
-            if !showFinished && !showBatch && (!applies.isEmpty || !dispatches.isEmpty) {
-                HStack(spacing: 6) {
-                    capsule("待派车 \(applies.count)部", blue)
-                    capsule("待分配 \(dispatches.filter { $0.statusCode == "003" }.count)部", Color(red: 1.0, green: 0.60, blue: 0.0))
-                    capsule("已分配 \(dispatches.filter { $0.statusCode == "004" }.count)部", Color(red: 0.30, green: 0.68, blue: 0.31))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
-            }
-
-            if loading {
-                Spacer()
-                ProgressView()
-                Spacer()
-            } else if error.isEmpty == false && (showFinished ? finishedList.isEmpty : (showBatch ? batchDispatches.isEmpty : (applies.isEmpty && dispatches.isEmpty))) {
-                Spacer()
-                Text(error).font(.system(size: 14)).foregroundColor(fg)
-                // 登录失效：重试无效（旧 token 永远 410），换成"登入"直接换新 token 自动登入
-                if authError {
-                    Button("登入") { PaicarApi.reLoginWithSaved() }
-                        .font(.system(size: 14))
-                        .foregroundColor(blue)
-                        .padding(.top, 12)
-                } else {
-                    Button("重试") { load() }
-                        .font(.system(size: 14))
-                        .foregroundColor(blue)
-                        .padding(.top, 12)
-                }
-                Spacer()
-            } else if showFinished ? finishedList.isEmpty : (showBatch ? batchDispatches.isEmpty : (applies.isEmpty && dispatches.isEmpty)) {
-                Spacer()
-                Text("📭").font(.system(size: 50))
-                Text(showFinished ? "暂无已结单" : (showBatch ? "暂无已分配车辆" : "暂无派车单"))
-                    .font(.system(size: 16))
-                    .foregroundColor(fg)
-                Spacer()
-            } else if showBatch {
-                // 批量结单列表：只显示已分配(004)车，整卡点击切换勾选
-                ScrollView {
-                    VStack(spacing: 10) {
-                        ForEach(batchDispatches, id: \.id) { o in
-                            Button { toggleBatchSelect(o.id) } label: { batchCard(o) }
-                                .buttonStyle(.plain)
+            // 内容区：抬头（结单 tab）+ 胶囊行 + 列表；空态只显示文字，居中于整块内容区，
+            // 「全部」与「结单」两个 tab 的空态位置完全一致（不再被抬头高度顶偏）
+            ZStack {
+                VStack(spacing: 0) {
+                    // 结单 tab 抬头：开始结单按钮居中显示（标题"批量结单（N部）"已去除）+ 下方小字提示（浅色灰/深色灰白）
+                    if showBatch {
+                        Button("开始结单") {
+                            startBatchFinish()
                         }
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(batchSelected.isEmpty ? Color.gray.opacity(0.5) : blue))
+                        .disabled(batchSelected.isEmpty)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 2)
+                        Text("（请选择派车单批量结单）")
+                            .font(.system(size: 12))
+                            .foregroundColor(isDark ? Color.white.opacity(0.6) : Color.gray)
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 6)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                }
-            } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(renderedItems, id: \.self) { item in
-                                switch item {
-                                case .apply(let o):
-                                    Button { pushApplyId = o.id } label: { applyCard(o) }
+
+                    // 胶囊行：待派车/待分配/已分配（只在全部页显示）
+                    if !showFinished && !showBatch && (!applies.isEmpty || !dispatches.isEmpty) {
+                        HStack(spacing: 6) {
+                            capsule("待派车 \(applies.count)部", blue)
+                            capsule("待分配 \(dispatches.filter { $0.statusCode == "003" }.count)部", Color(red: 1.0, green: 0.60, blue: 0.0))
+                            capsule("已分配 \(dispatches.filter { $0.statusCode == "004" }.count)部", Color(red: 0.30, green: 0.68, blue: 0.31))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 6)
+                    }
+
+                    if loading {
+                        Spacer()
+                        ProgressView()
+                        Spacer()
+                    } else if error.isEmpty == false && isEmptyNow {
+                        Spacer()
+                        Text(error).font(.system(size: 14)).foregroundColor(fg)
+                        // 登录失效：重试无效（旧 token 永远 410），换成"登入"直接换新 token 自动登入
+                        if authError {
+                            Button("登入") { PaicarApi.reLoginWithSaved() }
+                                .font(.system(size: 14))
+                                .foregroundColor(blue)
+                                .padding(.top, 12)
+                        } else {
+                            Button("重试") { load() }
+                                .font(.system(size: 14))
+                                .foregroundColor(blue)
+                                .padding(.top, 12)
+                        }
+                        Spacer()
+                    } else if showBatch {
+                        // 批量结单列表：只显示已分配(004)车，整卡点击切换勾选
+                        ScrollView {
+                            VStack(spacing: 10) {
+                                ForEach(batchDispatches, id: \.id) { o in
+                                    Button { toggleBatchSelect(o.id) } label: { batchCard(o) }
                                         .buttonStyle(.plain)
-                                case .dispatch(let o):
-                                    Button {
-                                        // 进详情前清除该单的"详情观察记录"：详情加载成功会重新写入，
-                                        // 加载失败则无记录 → 返回不误刷
-                                        PaicarFlags.detailSeenState.removeValue(forKey: o.id)
-                                        pushDispatchId = o.id
-                                    } label: { dispatchCard(o) }
-                                        .buttonStyle(.plain)
-                                case .hint(let isLast):
-                                    moreHint(isLast: isLast)
-                                case .dateLabel(let day):
-                                    dateLabel(day)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                        }
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                ForEach(renderedItems, id: \.self) { item in
+                                    switch item {
+                                    case .apply(let o):
+                                        Button { pushApplyId = o.id } label: { applyCard(o) }
+                                            .buttonStyle(.plain)
+                                    case .dispatch(let o):
+                                        Button {
+                                            // 进详情前清除该单的"详情观察记录"：详情加载成功会重新写入，
+                                            // 加载失败则无记录 → 返回不误刷
+                                            PaicarFlags.detailSeenState.removeValue(forKey: o.id)
+                                            pushDispatchId = o.id
+                                        } label: { dispatchCard(o) }
+                                            .buttonStyle(.plain)
+                                    case .hint(let isLast):
+                                        moreHint(isLast: isLast)
+                                    case .dateLabel(let day):
+                                        dateLabel(day)
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // 空态：已去掉图标，只保留文字（暂无派车单 / 暂无已分配车辆 / 暂无已结单），
+                // 居中于整块内容区（不含顶部切换条）→ 两个 tab 的提示位置完全一致
+                if !loading && error.isEmpty && isEmptyNow {
+                    Text(emptyReminder)
+                        .font(.system(size: 16))
+                        .foregroundColor(fg)
+                        .allowsHitTesting(false)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(pageBg)
         .background(

@@ -335,32 +335,10 @@ struct NeiwangView: View {
                         .contentShape(Rectangle())
                 }
             }
-            // 🆕 清空：导航栏左侧
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button { engine.inputText = ""; engine.results = []; engine.total = 0 } label: {
-                    Image(systemName: "trash")
-                        .font(.body)
-                        .foregroundColor(.blue)
-                }
-                .disabled(engine.inputText.isEmpty)
-            }
-            // 🆕 粘贴/设置：导航栏右侧（粘贴在左，设置在最右）
+            // 清空按钮已下移到输入区（与「并发」同一行的最左边，文字改为「删除」）
+            // 🆕 设置：导航栏右侧（伪装参数页入口）；粘贴已下移到输入区「并发」同一行
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 16) {
-                    // 🆕 粘贴：点击把剪贴板文本贴到输入框
-                    Button {
-                        if let str = UIPasteboard.general.string, !str.isEmpty {
-                            if engine.inputText.isEmpty {
-                                engine.inputText = str
-                            } else {
-                                engine.inputText += "\n" + str
-                            }
-                        }
-                    } label: {
-                        Text("粘贴")
-                            .font(.body)
-                            .foregroundColor(.blue)
-                    }
                     // 🆕 设置：右上角（伪装参数页入口），图标与左右导航栏图标对齐
                     Button {
                         showSessionInfo = true
@@ -417,7 +395,19 @@ struct NeiwangView: View {
             .padding(.top, 6)
             .padding(.bottom, 8)
 
+            // 第一行：删除（最左） | 并发（居中） | 粘贴（最右）——与外网查询同一套布局
             HStack(spacing: 12) {
+                Button {
+                    clearInput()
+                } label: {
+                    Text("删除")
+                        .font(.subheadline)
+                        .foregroundColor(.blue)
+                }
+                .disabled(engine.inputText.isEmpty)
+                .opacity(engine.inputText.isEmpty ? 0.35 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
                 // 🆕 并发数调节（查询中锁定，1~20，默认 2），位置与外网查询一致
                 HStack(spacing: 4) {
                     Button {
@@ -444,6 +434,18 @@ struct NeiwangView: View {
                     .disabled(engine.isQuerying)
                 }
 
+                Button {
+                    pasteFromClipboard()
+                } label: {
+                    Text("粘贴")
+                        .font(.subheadline)
+                        .foregroundColor(.blue)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+
+            // 第二行：查询 + 停止（从上面的行下移一行）
+            HStack(spacing: 12) {
                 Button {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     if !NeiwangHarConfig.shared.isConfigured {
@@ -478,7 +480,25 @@ struct NeiwangView: View {
                 }
             }
         }
-        .padding(.horizontal).padding(.top, 0).padding(.bottom, 12)
+        // 查询行与统计行之间留出一行空白（与外网查询一致）
+        .padding(.horizontal).padding(.top, 0).padding(.bottom, 20)
+    }
+
+    /// 「删除」：清空输入框与查询结果（原导航栏垃圾桶逻辑，现下移到并发行最左）
+    private func clearInput() {
+        engine.inputText = ""
+        engine.results = []
+        engine.total = 0
+    }
+
+    /// 「粘贴」：把剪贴板文本追加到输入框（内网不记录粘贴历史）
+    private func pasteFromClipboard() {
+        guard let str = UIPasteboard.general.string, !str.isEmpty else { return }
+        if engine.inputText.isEmpty {
+            engine.inputText = str
+        } else {
+            engine.inputText += "\n" + str
+        }
     }
 
     private var progressBar: some View {

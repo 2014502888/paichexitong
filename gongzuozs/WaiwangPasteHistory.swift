@@ -1,0 +1,226 @@
+import SwiftUI
+import UIKit
+
+// MARK: - 粘贴历史（外网查询）
+// 每次点「粘贴」且剪贴板有内容时记一条：时间 / 有效单号条数 / 原文。
+// 存本地 Documents/waiwang_paste_history.json，最多保留 100 条、单条正文截断 2 万字，超出丢最旧。
+
+struct PasteHistoryItem: Codable, Identifiable {
+    var id: UUID = UUID()
+    var time: Date = Date()
+    var count: Int = 0
+    var content: String = ""
+
+    /// 记录时间（yyyy-MM-dd HH:mm:ss）
+    var timeText: String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f.string(from: time)
+    }
+
+    /// 列表摘要：取正文第一行
+    var summary: String {
+        let first = content.split(separator: "\n").first.map(String.init) ?? ""
+        let clean = first.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? "（空内容）" : clean
+    }
+}
+
+enum WaiwangPasteHistory {
+    static let maxItems = 100
+    static let maxContentLength = 20000
+
+    private static var fileURL: URL {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return dir.appendingPathComponent("waiwang_paste_history.json")
+    }
+
+    static func load() -> [PasteHistoryItem] {
+        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        return (try? JSONDecoder().decode([PasteHistoryItem].self, from: data)) ?? []
+    }
+
+    static func save(_ items: [PasteHistoryItem]) {
+        guard let data = try? JSONEncoder().encode(items) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+
+    /// 新增一条（最新在最前），超出条数上限丢最旧
+    static func add(content: String, count: Int) {
+        var body = content
+        if body.count > maxContentLength {
+            body = String(body.prefix(maxContentLength))
+        }
+        var items = load()
+        items.insert(PasteHistoryItem(id: UUID(), time: Date(), count: count, content: body), at: 0)
+        if items.count > maxItems {
+            items = Array(items.prefix(maxItems))
+        }
+        save(items)
+    }
+
+    static func delete(id: UUID) {
+        save(load().filter { $0.id != id })
+    }
+
+    static func clear() {
+        save([])
+    }
+}
+
+// MARK: - 历史列表
+
+struct WaiwangPasteHistoryView: View {
+    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var items: [PasteHistoryItem] = []
+    @State private var detail: PasteHistoryItem?
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var fg: Color { isDark ? .white : .black }
+    private var pageBg: Color { isDark ? .black : .white }
+    private var hintColor: Color { isDark ? Color(white: 0.6) : Color(white: 0.45) }
+
+    var body: some View {
+        ZStack {
+            pageBg.ignoresSafeArea()
+            if items.isEmpty {
+                Text("暂无粘贴记录")
+                    .font(.system(size: 16))
+                    .foregroundColor(hintColor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(items) { item in
+                        Button {
+                            detail = item
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 8) {
+                                    Text(item.timeText)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundColor(fg)
+                                    Spacer()
+                                    Text("\(item.count) 条")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.blue)
+                                }
+                                Text(item.summary)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(hintColor)
+                                    .lineLimit(1)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .onDelete { offsets in
+                        var copy = items
+                        copy.remove(atOffsets: offsets)
+                        WaiwangPasteHistory.save(copy)
+                        items = WaiwangPasteHistory.load()
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .navigationTitle("粘贴历史")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button("关闭") { presentationMode.wrappedValue.dismiss() }
+                    .foregroundColor(.blue)
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("清空") {
+                    WaiwangPasteHistory.clear()
+                    items = []
+                }
+                .foregroundColor(.blue)
+                .disabled(items.isEmpty)
+            }
+        }
+        .sheet(item: $detail, onDismiss: { items = WaiwangPasteHistory.load() }) { item in
+            NavigationView { PasteHistoryDetailView(item: item) }
+        }
+        .onAppear { items = WaiwangPasteHistory.load() }
+    }
+}
+
+// MARK: - 单条内容
+
+struct PasteHistoryDetailView: View {
+    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.colorScheme) private var colorScheme
+
+    let item: PasteHistoryItem
+
+    @State private var toastMsg: String?
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var fg: Color { isDark ? .white : .black }
+    private var pageBg: Color { isDark ? .black : .white }
+    private var hintColor: Color { isDark ? Color(white: 0.6) : Color(white: 0.45) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(item.timeText)
+                    .font(.system(size: 12))
+                    .foregroundColor(hintColor)
+                Text("\(item.count) 条")
+                    .font(.system(size: 12))
+                    .foregroundColor(.blue)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            ScrollView {
+                Text(item.content)
+                    .font(.system(size: 14))
+                    .foregroundColor(fg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+            }
+
+            Button {
+                UIPasteboard.general.string = item.content
+                toastMsg = "已复制全部内容"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    self.toastMsg = nil
+                }
+            } label: {
+                Text("复制全部内容")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(Color(red: 0.08, green: 0.28, blue: 0.75))
+                    .cornerRadius(10)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(pageBg)
+        .navigationTitle("粘贴内容")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button("关闭") { presentationMode.wrappedValue.dismiss() }
+                    .foregroundColor(.blue)
+            }
+        }
+        .overlay(
+            Group {
+                if let msg = toastMsg {
+                    PaicarToast(text: msg, dark: isDark)
+                }
+            }
+        )
+    }
+}

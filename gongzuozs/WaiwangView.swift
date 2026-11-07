@@ -15,6 +15,9 @@ struct WaiwangView: View {
     @State private var selectionMode = false
     @State private var selectedMailNums = Set<String>()
 
+    // 🆕 粘贴历史
+    @State private var showHistory = false
+
     var body: some View {
         VStack(spacing: 0) {
             inputSection
@@ -52,19 +55,7 @@ struct WaiwangView: View {
                         .contentShape(Rectangle())
                 }
             }
-            // 🆕 清空：导航栏左侧
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button {
-                    engine.inputText = ""
-                    engine.total = 0          // 重置查询计数，标题回到输入提示态
-                    engine.elapsedSeconds = 0
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.body)
-                        .foregroundColor(.blue)
-                }
-                .disabled(engine.inputText.isEmpty)
-            }
+            // 清空按钮已下移到输入区（与「并发」同一行的最左边，文字改为「删除」）
             // 🆕 多选/导出：导航栏右侧（状态栏正下方、右上角，与内网查询一致）
             ToolbarItem(placement: .navigationBarTrailing) {
                 if selectionMode {
@@ -76,17 +67,11 @@ struct WaiwangView: View {
                     .foregroundColor(.blue)
                 } else {
                     HStack(spacing: 16) {
-                        // 🆕 粘贴：最左边；点击把剪贴板文本贴到输入框
+                        // 🆕 历史：占用原粘贴的位置（最左）；粘贴已下移到输入区「并发」同一行
                         Button {
-                            if let str = UIPasteboard.general.string, !str.isEmpty {
-                                if engine.inputText.isEmpty {
-                                    engine.inputText = str
-                                } else {
-                                    engine.inputText += "\n" + str
-                                }
-                            }
+                            showHistory = true
                         } label: {
-                            Text("粘贴")
+                            Text("历史")
                                 .font(.body)
                                 .foregroundColor(.blue)
                         }
@@ -114,6 +99,9 @@ struct WaiwangView: View {
         }
         .sheet(item: $showingDetail) { result in
             NavigationView { WaiwangTraceDetailView(result: result) }
+        }
+        .sheet(isPresented: $showHistory) {
+            NavigationView { WaiwangPasteHistoryView() }
         }
         .onChange(of: selectedTab) { _ in
             selectionMode = false
@@ -156,8 +144,20 @@ struct WaiwangView: View {
             .font(.subheadline)
             .foregroundColor(.secondary)
 
-            // 查询 + 停止按钮
+            // 第一行：删除（最左） | 并发（居中） | 粘贴（最右）
+            // 删除与粘贴从导航栏下移到本行；左右两侧各占 maxWidth 一半，保证并发真正居中
             HStack(spacing: 12) {
+                Button {
+                    clearInput()
+                } label: {
+                    Text("删除")
+                        .font(.subheadline)
+                        .foregroundColor(.blue)
+                }
+                .disabled(engine.inputText.isEmpty)
+                .opacity(engine.inputText.isEmpty ? 0.35 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
                 // 🆕 并发数调节（查询中锁定，1~20，默认 8）
                 HStack(spacing: 4) {
                     Button {
@@ -184,6 +184,18 @@ struct WaiwangView: View {
                     .disabled(engine.isQuerying)
                 }
 
+                Button {
+                    pasteFromClipboard()
+                } label: {
+                    Text("粘贴")
+                        .font(.subheadline)
+                        .foregroundColor(.blue)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+
+            // 第二行：查询 + 停止（从上面的行下移一行，下面统计/结果随流式布局同步下移、不会遮挡）
+            HStack(spacing: 12) {
                 // 查询按钮
                 Button {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -226,7 +238,8 @@ struct WaiwangView: View {
         }
         .padding(.horizontal)
         .padding(.top, 0)
-        .padding(.bottom, 12)
+        // 查询行与统计行之间留出一行空白（对应"统计也要往下移一个换行"）
+        .padding(.bottom, 20)
     }
 
     // MARK: - 进度条
@@ -436,6 +449,26 @@ struct WaiwangView: View {
     }
 
     // MARK: - 交互
+
+    /// 「删除」：清空输入框与查询计数（原导航栏垃圾桶的逻辑，现下移到并发行最左）
+    private func clearInput() {
+        engine.inputText = ""
+        engine.total = 0          // 重置查询计数，标题回到输入提示态
+        engine.elapsedSeconds = 0
+    }
+
+    /// 「粘贴」：把剪贴板文本追加到输入框，并记录一条粘贴历史（时间 / 有效单号数 / 原文）
+    private func pasteFromClipboard() {
+        guard let str = UIPasteboard.general.string, !str.isEmpty else { return }
+        if engine.inputText.isEmpty {
+            engine.inputText = str
+        } else {
+            engine.inputText += "\n" + str
+        }
+        // 条数取"有效单号"数（与外网查询同一套解析，自动过滤中文/无效行）
+        let validCount = WaiwangTrackParsing.parseInputDetailed(str).valid.count
+        WaiwangPasteHistory.add(content: str, count: validCount)
+    }
 
     private func handleRowTap(_ result: WaiwangMailResult) {
         if selectionMode && selectedTab == .success {

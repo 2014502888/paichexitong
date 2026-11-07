@@ -26,6 +26,8 @@ struct PaicarBatchFinishView: View {
 
     private let minImages = 4
     private let maxImages = 4
+    // 已跳过的车（订单 id）：跳过的部即使有照片也不上传、不结单，提交时直接排除
+    @State private var skipped: Set<String> = []
 
     // 崩溃修复：drafts 在 init 就按订单数初始化，杜绝 body 首次渲染先于 onAppear 时
     // drafts[current] 数组越界（Swift 越界 = SIGTRAP 闪退，与 10-07 崩溃报告一致）
@@ -83,49 +85,63 @@ struct PaicarBatchFinishView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: "car.2")
-                .font(.system(size: 44))
-                .foregroundColor(fg.opacity(0.4))
-            Text("没有可结单的已分配车辆")
+        // 空态：只保留文字提醒（已去掉 car.2 图标），居中显示，与列表页空态同一位置口径
+        ZStack {
+            pageBg
+            VStack(spacing: 16) {
+                Text("没有可结单的已分配车辆")
+                    .font(.system(size: 16))
+                    .foregroundColor(fg)
+                Button("返回") {
+                    presentationMode.wrappedValue.dismiss()
+                }
                 .font(.system(size: 15, weight: .bold))
-                .foregroundColor(fg)
-            Button("返回") {
-                presentationMode.wrappedValue.dismiss()
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(Color.blue)
+                .cornerRadius(10)
+                .padding(.horizontal, 40)
             }
-            .font(.system(size: 15, weight: .bold))
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .background(Color.blue)
-            .cornerRadius(10)
-            .padding(.horizontal, 40)
-            Spacer()
+            .padding(.horizontal, 16)
         }
-        .background(pageBg)
         .navigationBarHidden(true)
     }
 
     private var mainBody: some View {
         VStack(spacing: 0) {
-            // 顶栏：返回 + 居中标题（批量结单）
-            HStack(spacing: 0) {
-                Button {
-                    presentationMode.wrappedValue.dismiss()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.blue)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
+            // 顶栏：返回 + 绝对居中标题（批量结单）+ 右侧「跳过此部」
+            // 标题放 ZStack 绝对居中，不会被右侧按钮宽度挤偏（不用左右等宽占位）
+            ZStack {
                 Text("批量结单（\(orders.count) 部）")
                     .font(.system(size: 18, weight: .bold))
-                    .frame(maxWidth: .infinity)
-                Color.clear.frame(width: 40, height: 44)
+                    .foregroundColor(fg)
+                HStack(spacing: 0) {
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(.blue)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    Spacer()
+                    // 跳过此部：仅多部时显示；跳过=该部照片不上传、不结单；最后一部点它=跳过并提交
+                    if orders.count > 1 {
+                        Button("跳过此部") {
+                            skipCurrent()
+                        }
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(.blue)
+                        .disabled(submitting)
+                        .opacity(submitting ? 0.4 : 1)
+                        .frame(height: 44)
+                        .padding(.trailing, 12)
+                    }
+                }
             }
-            .foregroundColor(fg)
+            .frame(height: 44)
             .background(pageBg)
 
             ScrollView {
@@ -136,6 +152,15 @@ struct PaicarBatchFinishView: View {
                         .foregroundColor(fg)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 10)
+
+                    // 已跳过提示（跳过的部提交时不上传照片、不结单）
+                    if !skipped.isEmpty {
+                        Text("已跳过 \(skipped.count) 部（不上传照片、不结单）")
+                            .font(.system(size: 12))
+                            .foregroundColor(fg.opacity(0.55))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 2)
+                    }
 
                     // 每部车信息三行（对齐单独结单/列表卡片）：第一排「车型 - 司机 - 车牌」，第二排邮路，第三排客户名；居中
                     let o = currentOrder
@@ -271,19 +296,21 @@ struct PaicarBatchFinishView: View {
 
     private var resultView: some View {
         let okCount = results.values.filter { $0.ok }.count
-        let failList = orders.enumerated().filter { results[$0.element.id]?.ok == false }
+        let skipCount = orders.filter { skipped.contains($0.id) }.count
+        let failList = orders.enumerated().filter { !skipped.contains($0.element.id) && results[$0.element.id]?.ok == false }
         return VStack(spacing: 0) {
             Text("结单结果")
                 .font(.system(size: 18, weight: .bold))
                 .padding(.top, 18)
-            Text("成功 \(okCount) / \(orders.count) 部")
+            // 三段统计：成功 / 跳过 / 失败（跳过的部不上传、不结单、不算失败）
+            Text("成功 \(okCount) 部 · 跳过 \(skipCount) 部 · 失败 \(failList.count) 部")
                 .font(.system(size: 14))
                 .foregroundColor(fg)
                 .padding(.top, 6)
             if failList.isEmpty {
-                Text("全部结单成功")
+                Text(okCount > 0 ? "全部结单成功" : "已跳过全部车辆，未提交任何车")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(Color(red: 0.30, green: 0.68, blue: 0.31))
+                    .foregroundColor(okCount > 0 ? Color(red: 0.30, green: 0.68, blue: 0.31) : fg.opacity(0.6))
                     .padding(.top, 10)
             } else {
                 ScrollView {
@@ -386,13 +413,29 @@ struct PaicarBatchFinishView: View {
         }
     }
 
+    // MARK: 跳过当前部
+
+    /// 跳过当前部：标记跳过（该部照片即便有也不上传、不结单）；
+    /// 非最后一部 → 自动进入下一部；最后一部 → 直接走「提交全部」（跳过并提交）
+    private func skipCurrent() {
+        guard !submitting, orders.indices.contains(current) else { return }
+        skipped.insert(orders[current].id)
+        if current < orders.count - 1 {
+            current += 1
+        } else {
+            submitAll()
+        }
+    }
+
     // MARK: 提交全部
 
     private func submitAll() {
         if submitting { return }
         submitting = true
-        // 照片总数 = 各部已选照片数之和（动态计算，不写死，如 4 部=16 张、3 部=12 张）
-        uploadTotal = drafts.reduce(0) { $0 + $1.count }
+        // 照片总数 = 未跳过各部已选照片数之和（动态计算，跳过的不计入进度）
+        uploadTotal = drafts.enumerated().reduce(0) { sum, item in
+            skipped.contains(orders[item.offset].id) ? sum : sum + item.element.count
+        }
         uploadDone = 0
         showUploadProgress = true
         Task {
@@ -406,6 +449,8 @@ struct PaicarBatchFinishView: View {
                 needMin = true
             }
             for (idx, order) in orders.enumerated() {
+                // 已跳过的部：不管有没有照片，一律不上传、不查状态、不结单
+                if skipped.contains(order.id) { continue }
                 let imgs = drafts[idx]
                 if imgs.isEmpty {
                     res[order.id] = (false, "未拍照")
