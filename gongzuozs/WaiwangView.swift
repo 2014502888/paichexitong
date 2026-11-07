@@ -151,7 +151,7 @@ struct WaiwangView: View {
                     clearInput()
                 } label: {
                     Text("删除")
-                        .font(.subheadline)
+                        .font(.body)
                         .foregroundColor(.blue)
                 }
                 .disabled(engine.inputText.isEmpty)
@@ -188,7 +188,7 @@ struct WaiwangView: View {
                     pasteFromClipboard()
                 } label: {
                     Text("粘贴")
-                        .font(.subheadline)
+                        .font(.body)
                         .foregroundColor(.blue)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

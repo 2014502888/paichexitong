@@ -26,7 +26,9 @@ struct PaicarQuickEditView: View {
     @State private var toastError = false
     @State private var expanded: [Bool] = []
 
-    // 长按「第 N 部」拖动排序：拖动中全部行折叠、勾选圈临时显示蓝色「－」，松手落位后恢复原折叠状态
+    // 长按卡片抬头进入排序模式：排序态全部行折叠、勾选圈临时显示蓝色「－」，能按住行上下拖动；
+    // 点右上角「完成」退出，并恢复进入排序前的折叠/展开状态
+    @State private var sortMode = false
     @State private var dragIndex: Int? = nil
     @State private var dragOffset: CGFloat = 0
     @State private var dropTarget: Int = 0
@@ -41,8 +43,6 @@ struct PaicarQuickEditView: View {
     private var tileBg: Color { Color(white: 0.5).opacity(isDark ? 0.12 : 0.06) }
     private var blue: Color { Color(red: 0.08, green: 0.28, blue: 0.75) }
     private var hintColor: Color { isDark ? Color(white: 0.6) : Color(white: 0.45) }
-    /// 是否处于拖动排序态（排序态下勾选圈显示为蓝色「－」）
-    private var sorting: Bool { dragIndex != nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,73 +58,46 @@ struct PaicarQuickEditView: View {
                 }
                 HStack(spacing: 0) {
                     Button {
-                        presentationMode.wrappedValue.dismiss()
+                        if sortMode { endSortMode() } else { presentationMode.wrappedValue.dismiss() }
                     } label: {
                         Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).foregroundColor(.blue).frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     Spacer()
-                    Button("添加") { addRow() }
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(blue)
-                        .padding(.trailing, 12)
-                    Button("保存") { save() }
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(blue)
-                        .padding(.trailing, 16)
+                    if sortMode {
+                        // 排序态：右侧换成「完成」，退出排序并恢复原来的折叠/展开状态
+                        Button("完成") { endSortMode() }
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(blue)
+                            .padding(.trailing, 16)
+                    } else {
+                        Button("添加") { addRow() }
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(blue)
+                            .padding(.trailing, 12)
+                        Button("保存") { save() }
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(blue)
+                            .padding(.trailing, 16)
+                    }
                 }
             }
             .frame(height: 56)
             .background(pageBg)
 
-            ScrollView {
-                ZStack(alignment: .top) {
-                    VStack(spacing: 0) {
-                        if loading {
-                            ProgressView().padding(.top, 120)
-                        } else {
-                            ForEach(rows.indices, id: \.self) { i in
-                                rowCard(rows[i], index: i)
-                                    // 记录每行在 quickEditList 坐标空间里的位置，拖动时用它算落点
-                                    .background(
-                                        GeometryReader { geo in
-                                            Color.clear.preference(
-                                                key: QuickRowFrameKey.self,
-                                                value: [i: geo.frame(in: .named("quickEditList"))]
-                                            )
-                                        }
-                                    )
-                                    .offset(y: dragIndex == i ? dragOffset : 0)
-                                    .zIndex(dragIndex == i ? 1 : 0)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .stroke(dragIndex == i ? blue : Color.clear, lineWidth: 2)
-                                    )
-                            }
-                            .padding(.horizontal, 16)
-
-                            Color.clear.frame(height: 40)
-                        }
-                    }
-                    .coordinateSpace(name: "quickEditList")
-                    .onPreferenceChange(QuickRowFrameKey.self) { rowFrames = $0 }
-
-                    // 排序提示：拖动中显示目标落点，松手即落位
-                    if dragIndex != nil {
-                        Text("拖到第 \(min(dropTarget + 1, max(rows.count, 1))) 部位置松手")
-                            .font(.system(size: 12))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(blue))
-                            .padding(.top, 8)
-                    }
+            // 排序态去掉 ScrollView：行全部折叠后高度很小，且避免与上下拖动手势抢手势
+            if sortMode {
+                listContent
+            } else {
+                ScrollView {
+                    listContent
                 }
             }
-            .background(pageBg)
         }
         .background(pageBg)
         .navigationBarHidden(true)
-        .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
+        .interactiveEdgeSwipeBack {
+            if sortMode { endSortMode() } else { presentationMode.wrappedValue.dismiss() }
+        }
         .onAppear {
             if rows.isEmpty { load() }
         }
@@ -142,6 +115,55 @@ struct PaicarQuickEditView: View {
         )
     }
 
+    // MARK: 列表
+    private var listContent: some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                if loading {
+                    ProgressView().padding(.top, 120)
+                } else {
+                    ForEach(rows.indices, id: \.self) { i in
+                        rowCard(rows[i], index: i)
+                            // 记录每行在 quickEditList 坐标空间里的位置，拖动时用它算落点
+                            .background(
+                                GeometryReader { geo in
+                                    Color.clear.preference(
+                                        key: QuickRowFrameKey.self,
+                                        value: [i: geo.frame(in: .named("quickEditList"))]
+                                    )
+                                }
+                            )
+                            .offset(y: dragIndex == i ? dragOffset : 0)
+                            .zIndex(dragIndex == i ? 1 : 0)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(dragIndex == i ? blue : Color.clear, lineWidth: 2)
+                            )
+                    }
+                    .padding(.horizontal, 16)
+
+                    Color.clear.frame(height: 40)
+                }
+            }
+            .coordinateSpace(name: "quickEditList")
+            .onPreferenceChange(QuickRowFrameKey.self) { rowFrames = $0 }
+
+            // 排序提示：排序态常显，拖动时显示目标落点
+            if sortMode {
+                Text(dragIndex != nil
+                     ? "拖到第 \(min(dropTarget + 1, max(rows.count, 1))) 部位置松手"
+                     : "排序模式：按住任意一行上下拖动，点右上角「完成」退出")
+                    .font(.system(size: 12))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(blue))
+                    .padding(.top, 8)
+            }
+        }
+        .background(pageBg)
+    }
+
     // MARK: 行卡片
 
     private func rowCard(_ r: [String: String], index: Int) -> some View {
@@ -156,7 +178,7 @@ struct PaicarQuickEditView: View {
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
                 // 排序态：勾选圈临时换成蓝色「－」（勾选数据不变），一眼看出当前处于编辑模式
-                if sorting {
+                if sortMode {
                     Text("－")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundColor(blue)
@@ -171,12 +193,9 @@ struct PaicarQuickEditView: View {
                             .frame(width: 22, height: 22)
                     }
                 }
-                // 排序入口：只长按「第 N 部」这三个字生效，避开件数输入框/选择按钮/折叠箭头/删除按钮
                 Text("第 \(index + 1) 部")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundColor(fg)
-                    .contentShape(Rectangle())
-                    .gesture(sortGesture(index))
                 if !showBody {
                     // 折叠时：中间空白显示车型 + 邮路（如 5.3米晋江南区电商-泉州品牌安踏4），车型在前不加空格
                     Text(foldedText)
@@ -187,23 +206,59 @@ struct PaicarQuickEditView: View {
                 } else {
                     Spacer()
                 }
-                Button {
-                    toggleExpand(index)
-                } label: {
-                    Image(systemName: showBody ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(hintColor)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                Button {
-                    confirmDelete(index)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 15))
-                        .foregroundColor(.red)
+                if !sortMode {
+                    Button {
+                        toggleExpand(index)
+                    } label: {
+                        Image(systemName: showBody ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(hintColor)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    Button {
+                        confirmDelete(index)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 15))
+                            .foregroundColor(.red)
+                    }
                 }
             }
+            .contentShape(Rectangle())
+            // 长按这张卡片的抬头（「第 N 部」这一整行）→ 进入排序模式：全部折叠、勾选圈显示「－」
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.4)
+                    .onEnded { _ in
+                        beginSortMode(index)
+                    }
+            )
+            // 排序模式下：按住本行即可上下拖动（只在排序态挂载，平时不影响滚动和点击）
+            .overlay(
+                Group {
+                    if sortMode {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 3, coordinateSpace: .named("quickEditList"))
+                                    .onChanged { drag in
+                                        if dragIndex == nil {
+                                            dragIndex = index
+                                            dragOffset = 0
+                                            dropTarget = index
+                                        }
+                                        guard dragIndex == index else { return }
+                                        dragOffset = drag.translation.height
+                                        updateDropTarget()
+                                    }
+                                    .onEnded { _ in
+                                        guard dragIndex == index else { return }
+                                        finishSort()
+                                    }
+                            )
+                    }
+                }
+            )
 
             if showBody {
                 pickRow("客户", value: r["customerName"] ?? "", hint: "选择客户") {
@@ -270,40 +325,31 @@ struct PaicarQuickEditView: View {
         }
     }
 
-    // MARK: 长按拖动排序
+    // MARK: 长按抬头进入排序
 
-    /// 长按「第 N 部」→ 自动全部折叠 → 拖动；松手按落点重排，并恢复拖动前的折叠/展开状态
-    private func sortGesture(_ index: Int) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.45)
-            .sequenced(before: DragGesture(minimumDistance: 6, coordinateSpace: .named("quickEditList")))
-            .onChanged { value in
-                switch value {
-                case .first(true):
-                    beginSort(index)
-                case .second(true, let drag?):
-                    if dragIndex == nil { beginSort(index) }
-                    guard dragIndex == index else { return }
-                    dragOffset = drag.translation.height
-                    updateDropTarget()
-                default:
-                    break
-                }
-            }
-            .onEnded { _ in
-                finishSort()
-            }
-    }
-
-    private func beginSort(_ index: Int) {
-        guard dragIndex == nil, rows.indices.contains(index) else { return }
+    /// 长按卡片抬头（「第 N 部」那一整行）→ 进入排序模式：全部折叠、勾选圈显示蓝色「－」
+    private func beginSortMode(_ index: Int) {
+        guard !sortMode, rows.indices.contains(index) else { return }
         expandedBeforeSort = expanded
-        // 长按即全部折叠：排序态看不到输入框，手势不会与 TextField/按钮冲突
         if expanded.contains(true) {
             expanded = Array(repeating: false, count: rows.count)
         }
-        dragIndex = index
+        sortMode = true
+        dragIndex = nil
         dragOffset = 0
         dropTarget = index
+    }
+
+    /// 退出排序模式：恢复进入排序前的折叠/展开状态
+    private func endSortMode() {
+        sortMode = false
+        dragIndex = nil
+        dragOffset = 0
+        dropTarget = 0
+        if expandedBeforeSort.count == rows.count {
+            expanded = expandedBeforeSort
+        }
+        expandedBeforeSort = []
     }
 
     /// 用被拖行中心 + 位移，和各行实测位置比较，得到插入位置（0...rows.count）
@@ -318,6 +364,7 @@ struct PaicarQuickEditView: View {
         dropTarget = min(max(slot, 0), rows.count)
     }
 
+    /// 一行拖完：按落点重排（排序模式保持，可继续拖别的行；退出时再恢复折叠状态）
     private func finishSort() {
         guard let from = dragIndex else { return }
         let final = dropTarget > from ? dropTarget - 1 : dropTarget
@@ -329,11 +376,6 @@ struct PaicarQuickEditView: View {
         dragIndex = nil
         dragOffset = 0
         dropTarget = 0
-        // 拖动结束恢复原来的折叠/展开状态
-        if expandedBeforeSort.count == rows.count {
-            expanded = expandedBeforeSort
-        }
-        expandedBeforeSort = []
     }
 
     /// 把 from 位置元素移动到最终下标 to（返回新数组，不依赖 SwiftUI 的 move 扩展）
@@ -346,20 +388,20 @@ struct PaicarQuickEditView: View {
     }
 
     private func toggleEnabled(_ idx: Int) {
-        guard dragIndex == nil, rows.indices.contains(idx) else { return }
+        guard !sortMode, rows.indices.contains(idx) else { return }
         rows[idx]["enabled"] = rows[idx]["enabled"] == "1" ? "0" : "1"
         // 打钩不默认展开：展开/折叠只由折叠箭头控制（用户新要求）
     }
 
     private func toggleExpand(_ idx: Int) {
-        guard dragIndex == nil, expanded.indices.contains(idx) else { return }
+        guard !sortMode, expanded.indices.contains(idx) else { return }
         expanded[idx].toggle()
         // 同步折叠状态到行数据，保存后持久化
         rows[idx]["expanded"] = expanded[idx] ? "1" : "0"
     }
 
     private func confirmDelete(_ idx: Int) {
-        guard dragIndex == nil else { return }
+        guard !sortMode else { return }
         let name = rows[idx]["customerName"]?.isEmpty == false ? rows[idx]["customerName"]! : "第 \(idx + 1) 部"
         let alert = UIAlertController(title: "删除该配置", message: "确认删除「\(name)」？", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
@@ -482,6 +524,8 @@ struct PaicarQuickEditView: View {
     }
 
     private func save() {
+        // 排序模式里不保存（要先点「完成」退出排序）
+        if sortMode { return }
         // 校验启用行：必填项缺失则红色提示并阻止保存（未启用的行跳过）
         var incomplete: [String] = []
         for i in rows.indices {

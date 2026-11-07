@@ -47,13 +47,22 @@ enum WaiwangPasteHistory {
         try? data.write(to: fileURL, options: .atomic)
     }
 
-    /// 新增一条（最新在最前），超出条数上限丢最旧
+    /// 新增一条（最新在最前），超出条数上限丢最旧。
+    /// 同一段内容重复粘贴不新增重复条目：把已有那条的时间刷新并挪到最前（多按几次不会出现一叠一样的记录）
     static func add(content: String, count: Int) {
         var body = content
         if body.count > maxContentLength {
             body = String(body.prefix(maxContentLength))
         }
         var items = load()
+        if let idx = items.firstIndex(where: { $0.content == body }) {
+            var updated = items.remove(at: idx)
+            updated.time = Date()
+            updated.count = count
+            items.insert(updated, at: 0)
+            save(items)
+            return
+        }
         items.insert(PasteHistoryItem(id: UUID(), time: Date(), count: count, content: body), at: 0)
         if items.count > maxItems {
             items = Array(items.prefix(maxItems))
