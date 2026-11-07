@@ -527,12 +527,10 @@ struct NeiwangView: View {
 
     private var statsAndTabs: some View {
         VStack(spacing: 8) {
-            HStack {
-                Text("成功 \(engine.successResults.count)，失败 \(engine.failedResults.count)，重复 \(engine.duplicateResults.count)")
-                    .font(.caption).foregroundColor(.secondary)
-                Spacer()
-                // 导出已上移到导航栏右上角（齿轮左边），此处不再放「导出数据」
-            }.padding(.horizontal)
+            Text("成功 \(engine.successResults.count)，失败 \(engine.failedResults.count)，重复 \(engine.duplicateResults.count)")
+                .font(.caption).foregroundColor(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
             Picker("结果", selection: $selectedTab) {
                 Text("成功 (\(engine.successResults.count))").tag(NeiwangResultTab.success)
                 Text("失败 (\(engine.failedResults.count))").tag(NeiwangResultTab.failed)

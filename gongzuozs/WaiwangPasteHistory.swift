@@ -123,6 +123,9 @@ struct WaiwangPasteHistoryView: View {
                                     .lineLimit(1)
                             }
                             .padding(.vertical, 2)
+                            // 整行可点：撑满整行宽度并让空白处也吃触摸，不再需要点到文字上
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

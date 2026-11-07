@@ -13,7 +13,6 @@ struct PaicarQuickEditView: View {
     @State private var routeList: [PaicarRoute] = []
     @State private var specList: [PaicarCarSpec] = []
     @State private var loading = true
-    @State private var saved = false
     @State private var toastMsg: String?
     @State private var toastError = false
     @State private var expanded: [Bool] = []
@@ -233,7 +232,7 @@ struct PaicarQuickEditView: View {
                     .frame(maxWidth: .infinity)
                     .background(inputBg)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(border, lineWidth: 1))
-                    pickRow("车型", value: r["carSpecs"] ?? "", hint: "选择", compact: true) {
+                    pickRow("车型", value: r["carSpecs"] ?? "", hint: "选择") {
                         showPicker((index, "spec"))
                     }
                 }
@@ -264,7 +263,7 @@ struct PaicarQuickEditView: View {
         return clean.hasSuffix("米") ? clean : clean + "米"
     }
 
-    private func pickRow(_ label: String, value: String, hint: String, compact: Bool = false, action: @escaping () -> Void) -> some View {
+    private func pickRow(_ label: String, value: String, hint: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Text(label).font(.system(size: 13)).foregroundColor(fg).frame(width: 56, alignment: .leading)
             Button(action: action) {
@@ -352,7 +351,6 @@ struct PaicarQuickEditView: View {
     private func showPicker(_ target: (idx: Int, kind: String)) {
         let title: String
         var items: [(String, String)] = []
-        var isTime = false
         switch target.kind {
         case "customer":
             title = "选择客户"
@@ -369,21 +367,20 @@ struct PaicarQuickEditView: View {
         case "hour":
             title = "到达时间"
             items = ["08:00", "10:00", "16:00", "17:00", "18:00", "19:00", "20:00", "23:00"].map { ($0, $0) }
-            isTime = true
         default:
             return
         }
         let alert = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
         for (name, id) in items {
             alert.addAction(UIAlertAction(title: name, style: .default) { _ in
-                applyPick(target, kind: target.kind, name: name, id: id, isTime: isTime)
+                applyPick(target, kind: target.kind, name: name, id: id)
             })
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(alert)
     }
 
-    private func applyPick(_ target: (idx: Int, kind: String), kind: String, name: String, id: String, isTime: Bool) {
+    private func applyPick(_ target: (idx: Int, kind: String), kind: String, name: String, id: String) {
         let i = target.idx
         guard rows.indices.contains(i) else { return }
         switch kind {
@@ -423,7 +420,7 @@ struct PaicarQuickEditView: View {
                 specList = specs.map { PaicarCarSpec.fromJson($0) }
                 loading = false
                 let saved = PaicarApi.loadQuickCars()
-                var loaded = saved.isEmpty ? defaultRows() : saved
+                var loaded = saved
                 for i in loaded.indices {
                     if (loaded[i]["customerId"] ?? "").isEmpty,
                        let cname = loaded[i]["customerName"], !cname.isEmpty,
@@ -444,10 +441,6 @@ struct PaicarQuickEditView: View {
                 toastMsg = (error as? PaicarError)?.errorDescription ?? error.localizedDescription
             }
         }
-    }
-
-    private func defaultRows() -> [[String: String]] {
-        return []
     }
 
     private func save() {
@@ -496,7 +489,6 @@ struct PaicarQuickEditView: View {
             }
         }
         PaicarApi.saveQuickCars(cleaned)
-        saved = true
         toastError = false
         toastMsg = "配置已保存"
         // 保存后自动返回派车单列表页（与申请单页一致，toast 短显示跟随返回）

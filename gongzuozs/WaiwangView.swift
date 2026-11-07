@@ -9,14 +9,23 @@ struct WaiwangView: View {
     @StateObject private var engine = WaiwangQueryEngine()
 
     @State private var selectedTab: WaiwangResultTab = .success
-    @State private var showingDetail: WaiwangMailResult?
 
     // 🆕 多选复制相关状态
     @State private var selectionMode = false
     @State private var selectedMailNums = Set<String>()
 
-    // 🆕 粘贴历史
-    @State private var showHistory = false
+    // 详情弹窗 / 粘贴历史共用同一个 sheet：同一视图挂两个 sheet 在 iOS 15 上会互相顶掉，只留一个
+    private enum WaiwangSheet: Identifiable {
+        case detail(WaiwangMailResult)
+        case history
+        var id: String {
+            switch self {
+            case .detail(let r): return "detail-\(r.mailNum)"
+            case .history: return "history"
+            }
+        }
+    }
+    @State private var activeSheet: WaiwangSheet?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -69,7 +78,7 @@ struct WaiwangView: View {
                     HStack(spacing: 16) {
                         // 🆕 历史：占用原粘贴的位置（最左）；粘贴已下移到输入区「并发」同一行
                         Button {
-                            showHistory = true
+                            activeSheet = .history
                         } label: {
                             Text("历史")
                                 .font(.body)
@@ -98,11 +107,13 @@ struct WaiwangView: View {
                 }
             }
         }
-        .sheet(item: $showingDetail) { result in
-            NavigationView { WaiwangTraceDetailView(result: result) }
-        }
-        .sheet(isPresented: $showHistory) {
-            NavigationView { WaiwangPasteHistoryView() }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .detail(let result):
+                NavigationView { WaiwangTraceDetailView(result: result) }
+            case .history:
+                NavigationView { WaiwangPasteHistoryView() }
+            }
         }
         .onChange(of: selectedTab) { _ in
             selectionMode = false
@@ -482,7 +493,7 @@ struct WaiwangView: View {
                 selectedMailNums.insert(result.mailNum)
             }
         } else {
-            showingDetail = result
+            activeSheet = .detail(result)
         }
     }
 
