@@ -339,6 +339,17 @@ struct NeiwangView: View {
             // 🆕 设置：导航栏右侧（伪装参数页入口）；粘贴已下移到输入区「并发」同一行
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 16) {
+                    // 🆕 导出：齿轮左边，分享图标（与外网查询导航栏一致），尺寸跟随齿轮 28×28
+                    Button {
+                        exportXLSX()
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.body)
+                            .foregroundColor(.blue)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(engine.results.isEmpty)
                     // 🆕 设置：右上角（伪装参数页入口），图标与左右导航栏图标对齐
                     Button {
                         showSessionInfo = true
@@ -401,7 +412,7 @@ struct NeiwangView: View {
                     clearInput()
                 } label: {
                     Text("删除")
-                        .font(.subheadline)
+                        .font(.body)
                         .foregroundColor(.blue)
                 }
                 .disabled(engine.inputText.isEmpty)
@@ -438,7 +449,7 @@ struct NeiwangView: View {
                     pasteFromClipboard()
                 } label: {
                     Text("粘贴")
-                        .font(.subheadline)
+                        .font(.body)
                         .foregroundColor(.blue)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -515,12 +526,7 @@ struct NeiwangView: View {
                 Text("成功 \(engine.successResults.count)，失败 \(engine.failedResults.count)，重复 \(engine.duplicateResults.count)")
                     .font(.caption).foregroundColor(.secondary)
                 Spacer()
-                Button {
-                    exportXLSX()
-                } label: {
-                    Text("导出数据").font(.caption).foregroundColor(.blue)
-                }
-                .disabled(engine.results.isEmpty)
+                // 导出已上移到导航栏右上角（齿轮左边），此处不再放「导出数据」
             }.padding(.horizontal)
             Picker("结果", selection: $selectedTab) {
                 Text("成功 (\(engine.successResults.count))").tag(NeiwangResultTab.success)

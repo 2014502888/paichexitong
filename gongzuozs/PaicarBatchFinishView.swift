@@ -153,14 +153,7 @@ struct PaicarBatchFinishView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 10)
 
-                    // 已跳过提示（跳过的部提交时不上传照片、不结单）
-                    if !skipped.isEmpty {
-                        Text("已跳过 \(skipped.count) 部（不上传照片、不结单）")
-                            .font(.system(size: 12))
-                            .foregroundColor(fg.opacity(0.55))
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 2)
-                    }
+                    // 已跳过提示已下移到「请上传四张照片…」提示的下方
 
                     // 每部车信息三行（对齐单独结单/列表卡片）：第一排「车型 - 司机 - 车牌」，第二排邮路，第三排客户名；居中
                     let o = currentOrder
@@ -239,6 +232,15 @@ struct PaicarBatchFinishView: View {
                             .foregroundColor(fg.opacity(0.55))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
+                    }
+
+                    // 已跳过提示：放在「请上传四张照片…」下面（跳过的部提交时不上传照片、不结单）
+                    if !skipped.isEmpty {
+                        Text("已跳过 \(skipped.count) 部（不上传照片、不结单）")
+                            .font(.system(size: 13))
+                            .foregroundColor(fg.opacity(0.55))
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 8)
                     }
                 }
             }
