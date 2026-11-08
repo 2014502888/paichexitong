@@ -26,9 +26,9 @@ struct WaiwangView: View {
         }
     }
     @State private var activeSheet: WaiwangSheet?
-    /// 自增即让输入框光标落到末尾并滚到末尾：从「历史 / 详情」弹窗返回后统一停在末尾，
-    /// 避免键盘重新出现时 UITextView 自动滚到中间的光标位置
-    @State private var endScrollToken = 0
+    /// 自增即让输入框光标回到开头、内容滚到顶部：点「粘贴」后、从「历史 / 详情」弹窗返回后都适用，
+    /// 避免 UITextView 沿用旧偏移导致上方一大片空白、内容被顶到下面还拉不到底
+    @State private var resetCaretToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -110,7 +110,7 @@ struct WaiwangView: View {
                 }
             }
         }
-        .sheet(item: $activeSheet, onDismiss: { endScrollToken += 1 }) { sheet in
+        .sheet(item: $activeSheet, onDismiss: { resetCaretToken += 1 }) { sheet in
             switch sheet {
             case .detail(let result):
                 NavigationView { WaiwangTraceDetailView(result: result) }
@@ -135,8 +135,12 @@ struct WaiwangView: View {
                 UndoDisabledTextView(
                     text: $engine.inputText,
                     isEditable: !engine.isQuerying,
-                    scrollToEndToken: endScrollToken,
-                    onPaste: { str in recordPaste(str) }
+                    resetCaretToken: resetCaretToken,
+                    onPaste: { str in
+                        recordPaste(str)
+                        // 系统粘贴后也把视图拉回开头：不让 UITextView 停在插入点、内容被顶到下面
+                        resetCaretToken += 1
+                    }
                 )
             }
             .frame(height: 250)
@@ -488,6 +492,7 @@ struct WaiwangView: View {
             engine.inputText += "\n" + str
         }
         recordPaste(str)
+        resetCaretToken += 1     // 光标回开头、内容置顶
     }
 
     /// 记一条粘贴历史：按钮粘贴与系统长按粘贴走同一处，口径一致
