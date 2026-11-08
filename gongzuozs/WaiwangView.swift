@@ -26,6 +26,9 @@ struct WaiwangView: View {
         }
     }
     @State private var activeSheet: WaiwangSheet?
+    /// 自增即让输入框光标落到末尾并滚到末尾：从「历史 / 详情」弹窗返回后统一停在末尾，
+    /// 避免键盘重新出现时 UITextView 自动滚到中间的光标位置
+    @State private var endScrollToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -107,7 +110,7 @@ struct WaiwangView: View {
                 }
             }
         }
-        .sheet(item: $activeSheet) { sheet in
+        .sheet(item: $activeSheet, onDismiss: { endScrollToken += 1 }) { sheet in
             switch sheet {
             case .detail(let result):
                 NavigationView { WaiwangTraceDetailView(result: result) }
@@ -129,7 +132,12 @@ struct WaiwangView: View {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 10)
                     .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
-                UndoDisabledTextView(text: $engine.inputText, isEditable: !engine.isQuerying)
+                UndoDisabledTextView(
+                    text: $engine.inputText,
+                    isEditable: !engine.isQuerying,
+                    scrollToEndToken: endScrollToken,
+                    onPaste: { str in recordPaste(str) }
+                )
             }
             .frame(height: 250)
 
@@ -471,7 +479,7 @@ struct WaiwangView: View {
         engine.elapsedSeconds = 0
     }
 
-    /// 「粘贴」：把剪贴板文本追加到输入框，并记录一条粘贴历史（时间 / 有效单号数 / 原文）
+    /// 「粘贴」按钮：把剪贴板文本追加到输入框，并记录一条粘贴历史
     private func pasteFromClipboard() {
         guard let str = UIPasteboard.general.string, !str.isEmpty else { return }
         if engine.inputText.isEmpty {
@@ -479,6 +487,12 @@ struct WaiwangView: View {
         } else {
             engine.inputText += "\n" + str
         }
+        recordPaste(str)
+    }
+
+    /// 记一条粘贴历史：按钮粘贴与系统长按粘贴走同一处，口径一致
+    private func recordPaste(_ str: String) {
+        guard !str.isEmpty else { return }
         // 条数取"有效单号"数（与外网查询同一套解析，自动过滤中文/无效行）
         let validCount = WaiwangTrackParsing.parseInputDetailed(str).valid.count
         WaiwangPasteHistory.add(content: str, count: validCount)
