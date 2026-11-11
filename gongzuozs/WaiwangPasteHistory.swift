@@ -110,7 +110,7 @@ struct WaiwangPasteHistoryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    // 按天分组：抬头一行可点（展开中 ︽ / 已折叠 ︾），展开后才显示该天的条目
+                    // 按天分组：抬头一行可点（展开中 ⌃ / 已折叠 ⌄），展开后才显示该天的条目
                     ForEach(dayGroups) { group in
                         dayHeader(group)
                         if expandedDays.contains(group.day) {
@@ -175,7 +175,7 @@ struct WaiwangPasteHistoryView: View {
         }
     }
 
-    /// 组抬头：日期 + 条数 + 右侧折叠符号（展开中 ︽ / 已折叠 ︾）
+    /// 组抬头：日期 + 条数 + 右侧折叠符号（展开中 ⌃ / 已折叠 ⌄）
     private func dayHeader(_ group: HistoryDayGroup) -> some View {
         Button {
             if expandedDays.contains(group.day) {
@@ -192,8 +192,8 @@ struct WaiwangPasteHistoryView: View {
                     .font(.system(size: 12))
                     .foregroundColor(hintColor)
                 Spacer()
-                Text(expandedDays.contains(group.day) ? "︽" : "︾")
-                    .font(.system(size: 17, weight: .bold))
+                Text(expandedDays.contains(group.day) ? "⌃" : "⌄")
+                    .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.blue)
             }
             .padding(.vertical, 2)
