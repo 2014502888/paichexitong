@@ -138,11 +138,7 @@ struct WaiwangPasteHistoryView: View {
                     .foregroundColor(.blue)
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button("清空") {
-                    WaiwangPasteHistory.clear()
-                    items = []
-                    expandedDays.removeAll()
-                }
+                Button("清空") { confirmClear() }
                 .foregroundColor(.blue)
                 .disabled(items.isEmpty)
             }
@@ -192,9 +188,12 @@ struct WaiwangPasteHistoryView: View {
                     .font(.system(size: 12))
                     .foregroundColor(hintColor)
                 Spacer()
-                Text(expandedDays.contains(group.day) ? "⌃" : "⌄")
+                // ⌄(U+2304) 在系统字体里比 ⌃(U+2303) 小一号；这里统一用 ⌃ 再按状态旋转 180°，
+                // 折叠与展开两个符号的形状、大小完全一致
+                Text("⌃")
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.blue)
+                    .rotationEffect(.degrees(expandedDays.contains(group.day) ? 0 : 180))
             }
             .padding(.vertical, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -237,6 +236,26 @@ struct WaiwangPasteHistoryView: View {
         WaiwangPasteHistory.save(copy)
         items = copy
         if copy.isEmpty { expandedDays.removeAll() }
+    }
+
+    /// 清空历史：二次确认（走 UIKit 弹窗，自动跟随系统浅色/深色）
+    private func confirmClear() {
+        let alert = UIAlertController(
+            title: "清空粘贴历史",
+            message: "将删除全部 \(items.count) 条记录，清空后不可恢复。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "清空", style: .destructive) { _ in
+            WaiwangPasteHistory.clear()
+            items = []
+            expandedDays.removeAll()
+        })
+        guard let host = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first?.windows.first?.rootViewController else { return }
+        var top = host
+        while let presented = top.presentedViewController { top = presented }
+        top.present(alert, animated: true)
     }
 }
 
