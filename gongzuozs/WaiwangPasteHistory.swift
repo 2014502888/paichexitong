@@ -11,12 +11,17 @@ struct PasteHistoryItem: Codable, Identifiable {
     var count: Int = 0
     var content: String = ""
 
-    /// 记录时间（yyyy-MM-dd HH:mm:ss）
-    var timeText: String {
+    /// 列表行复用同一个 formatter：每次新建 DateFormatter 是毫秒级开销，100 行 × 每次重绘会拖慢滚动
+    private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
         f.locale = Locale(identifier: "en_US_POSIX")
-        return f.string(from: time)
+        return f
+    }()
+
+    /// 记录时间（yyyy-MM-dd HH:mm:ss）
+    var timeText: String {
+        PasteHistoryItem.timeFormatter.string(from: time)
     }
 
     /// 列表摘要：取正文第一行
@@ -173,7 +178,6 @@ struct PasteHistoryDetailView: View {
     @State private var toastMsg: String?
 
     private var isDark: Bool { colorScheme == .dark }
-    private var fg: Color { isDark ? .white : .black }
     private var pageBg: Color { isDark ? .black : .white }
     private var hintColor: Color { isDark ? Color(white: 0.6) : Color(white: 0.45) }
 
@@ -191,14 +195,10 @@ struct PasteHistoryDetailView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
 
-            ScrollView {
-                Text(item.content)
-                    .font(.system(size: 14))
-                    .foregroundColor(fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-            }
+            // 单号多的记录（几百个单号、上万字）不能交给 SwiftUI 的 Text：它一次性排完全部文字，
+            // 打开就卡、拖动也卡。改用 UITextView（TextKit 虚拟排版），万级文字也是秒开
+            ReadonlyTextView(text: item.content, textColor: isDark ? .white : .black)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Button {
                 UIPasteboard.general.string = item.content
@@ -234,5 +234,35 @@ struct PasteHistoryDetailView: View {
                 }
             }
         )
+    }
+}
+
+// MARK: - 只读大文本（UITextView 包装）
+
+/// 只读文本视图：用来显示几十个到几百个单号这种大段内容。
+/// SwiftUI 的 Text 会把整段文字一次性排版并整体重绘，内容一多就卡；
+/// UITextView 走 TextKit 按可见区域布局，滚动流畅，且长按仍可选中单个单号复制。
+struct ReadonlyTextView: UIViewRepresentable {
+    let text: String
+    let textColor: UIColor
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.backgroundColor = .clear
+        tv.showsVerticalScrollIndicator = true
+        tv.showsHorizontalScrollIndicator = false
+        tv.alwaysBounceVertical = true
+        tv.dataDetectorTypes = []
+        tv.textContainerInset = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        tv.textContainer.lineFragmentPadding = 0
+        return tv
+    }
+
+    func updateUIView(_ tv: UITextView, context: Context) {
+        tv.font = UIFont.systemFont(ofSize: 14)
+        tv.textColor = textColor
+        if tv.text != text { tv.text = text }
     }
 }

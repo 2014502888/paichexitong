@@ -134,7 +134,8 @@ struct PaicarDispatchListView: View {
             ZStack {
                 VStack(spacing: 0) {
                     // 结单 tab 抬头：开始结单按钮居中显示（标题"批量结单（N部）"已去除）+ 下方小字提示（浅色灰/深色灰白）
-                    if showBatch {
+                    // 没有可结单的已分配车辆时整块不渲染，直接露出空态「暂无已分配车辆」，与「全部」页位置一致
+                    if showBatch && !batchDispatches.isEmpty {
                         Button("开始结单") {
                             startBatchFinish()
                         }
@@ -393,7 +394,8 @@ struct PaicarDispatchListView: View {
             var l: [PaicarListItem] = []
             for a in applies { l.append(.apply(a)) }
             for d in dispatches { l.append(.dispatch(d)) }
-            l.append(.hint(true))
+            // 没有车时不追加底部提示条：否则空态会和「当前还有 0 部车未结单」同时出现
+            if !applies.isEmpty || !dispatches.isEmpty { l.append(.hint(true)) }
             return l
         }
     }
