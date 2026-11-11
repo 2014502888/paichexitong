@@ -92,6 +92,8 @@ struct WaiwangPasteHistoryView: View {
 
     @State private var items: [PasteHistoryItem] = []
     @State private var detail: PasteHistoryItem?
+    /// 当前处于展开状态的日期集合；默认只展开"有记录的最近一天"，其余折叠
+    @State private var expandedDays: Set<String> = []
 
     private var isDark: Bool { colorScheme == .dark }
     private var fg: Color { isDark ? .white : .black }
@@ -108,37 +110,21 @@ struct WaiwangPasteHistoryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    ForEach(items) { item in
-                        Button {
-                            detail = item
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 8) {
-                                    Text(item.timeText)
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundColor(fg)
-                                    Spacer()
-                                    Text("\(item.count) 条")
-                                        .font(.system(size: 12))
-                                        .foregroundColor(.blue)
-                                }
-                                Text(item.summary)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(hintColor)
-                                    .lineLimit(1)
+                    // 按天分组：抬头一行可点（展开中 ︽ / 已折叠 ︾），展开后才显示该天的条目
+                    ForEach(dayGroups) { group in
+                        dayHeader(group)
+                        if expandedDays.contains(group.day) {
+                            ForEach(group.items) { item in
+                                historyRow(item)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                        Button(role: .destructive) {
+                                            deleteItem(item.id)
+                                        } label: {
+                                            Label("删除", systemImage: "trash")
+                                        }
+                                    }
                             }
-                            .padding(.vertical, 2)
-                            // 整行可点：撑满整行宽度并让空白处也吃触摸，不再需要点到文字上
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                    }
-                    .onDelete { offsets in
-                        var copy = items
-                        copy.remove(atOffsets: offsets)
-                        WaiwangPasteHistory.save(copy)
-                        items = WaiwangPasteHistory.load()
                     }
                 }
                 .listStyle(.plain)
@@ -155,6 +141,7 @@ struct WaiwangPasteHistoryView: View {
                 Button("清空") {
                     WaiwangPasteHistory.clear()
                     items = []
+                    expandedDays.removeAll()
                 }
                 .foregroundColor(.blue)
                 .disabled(items.isEmpty)
@@ -163,8 +150,101 @@ struct WaiwangPasteHistoryView: View {
         .sheet(item: $detail, onDismiss: { items = WaiwangPasteHistory.load() }) { item in
             NavigationView { PasteHistoryDetailView(item: item) }
         }
-        .onAppear { items = WaiwangPasteHistory.load() }
+        .onAppear {
+            items = WaiwangPasteHistory.load()
+            // 默认展开"有记录的最近一天"：今天有记录就展开今天，今天没有就展开上一有记录的那天，
+            // 其余日期保持折叠（用户可点抬头自助展开/折叠）
+            if let latest = dayGroups.first?.day {
+                expandedDays = [latest]
+            }
+        }
     }
+
+    // MARK: 分组与折叠
+
+    /// 按天分组，日期倒序（最新一天在最前），组内按时间倒序
+    private var dayGroups: [HistoryDayGroup] {
+        var bucket: [String: [PasteHistoryItem]] = [:]
+        for it in items {
+            let day = String(it.timeText.prefix(10))   // yyyy-MM-dd
+            bucket[day, default: []].append(it)
+        }
+        // yyyy-MM-dd 的字符串序就是时间序，直接倒排即可，不依赖历史文件里条目的原始顺序
+        return bucket.keys.sorted(by: >).map { day in
+            HistoryDayGroup(day: day, items: (bucket[day] ?? []).sorted { $0.time > $1.time })
+        }
+    }
+
+    /// 组抬头：日期 + 条数 + 右侧折叠符号（展开中 ︽ / 已折叠 ︾）
+    private func dayHeader(_ group: HistoryDayGroup) -> some View {
+        Button {
+            if expandedDays.contains(group.day) {
+                expandedDays.remove(group.day)
+            } else {
+                expandedDays.insert(group.day)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(group.day)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(fg)
+                Text("\(group.items.count) 条")
+                    .font(.system(size: 12))
+                    .foregroundColor(hintColor)
+                Spacer()
+                Text(expandedDays.contains(group.day) ? "︽" : "︾")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(.blue)
+            }
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 单条历史
+    private func historyRow(_ item: PasteHistoryItem) -> some View {
+        Button {
+            detail = item
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(item.timeText)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(fg)
+                    Spacer()
+                    Text("\(item.count) 条")
+                        .font(.system(size: 12))
+                        .foregroundColor(.blue)
+                }
+                Text(item.summary)
+                    .font(.system(size: 12))
+                    .foregroundColor(hintColor)
+                    .lineLimit(1)
+            }
+            .padding(.vertical, 2)
+            // 整行可点：撑满整行宽度并让空白处也吃触摸，不再需要点到文字上
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 左滑删除单条：只删这一条，其余日期与条目不受影响
+    private func deleteItem(_ id: UUID) {
+        let copy = items.filter { $0.id != id }
+        WaiwangPasteHistory.save(copy)
+        items = copy
+        if copy.isEmpty { expandedDays.removeAll() }
+    }
+}
+
+/// 同一天的历史记录分组
+private struct HistoryDayGroup: Identifiable {
+    let day: String
+    let items: [PasteHistoryItem]
+    var id: String { day }
 }
 
 // MARK: - 单条内容
