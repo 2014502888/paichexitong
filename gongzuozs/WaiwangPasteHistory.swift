@@ -233,30 +233,38 @@ struct WaiwangPasteHistoryView: View {
         .buttonStyle(.plain)
     }
 
-    /// 单条历史：整行点进详情，右侧「复制」直接复制全文（不用进详情）；
-    /// N 条标签固定宽度（容纳 99999），让「复制」按钮每行都在同一列位置
+    /// 单条历史：整行点进详情，中间「复制」直接复制全文（不用进详情）。
+    /// 用 ZStack 把「复制」单独钉在行的水平中心（与导航栏「粘贴历史」标题同屏中心），
+    /// 时间贴左、N 条贴右（固定宽度容纳 99999），两边元素宽度不一样不会把复制按钮挤偏。
     private func historyRow(_ item: PasteHistoryItem) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(item.timeText)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(fg)
-                Spacer()
-                Button {
-                    UIPasteboard.general.string = item.content
-                    toastMsg = "已复制 \(item.count) 条单号"
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { toastMsg = nil }
-                } label: {
-                    Text("复制")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.blue)
+            ZStack(alignment: .leading) {
+                // 居中层：复制按钮始终在行宽正中心
+                HStack {
+                    Spacer()
+                    Button {
+                        UIPasteboard.general.string = item.content
+                        toastMsg = "已复制 \(item.count) 条单号"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { toastMsg = nil }
+                    } label: {
+                        Text("复制")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.blue)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
                 }
-                .buttonStyle(.plain)
-                Spacer()
-                Text("\(item.count) 条")
-                    .font(.system(size: 12))
-                    .foregroundColor(.blue)
-                    .frame(width: 56, alignment: .trailing)
+                // 左右贴边层：时间在左、N 条在右，不参与复制按钮的居中计算
+                HStack(spacing: 8) {
+                    Text(item.timeText)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(fg)
+                    Spacer()
+                    Text("\(item.count) 条")
+                        .font(.system(size: 12))
+                        .foregroundColor(.blue)
+                        .frame(width: 56, alignment: .trailing)
+                }
             }
             Text(item.summary)
                 .font(.system(size: 12))
