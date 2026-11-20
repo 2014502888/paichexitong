@@ -553,14 +553,16 @@ struct PaicarBatchFinishView: View {
     }
 
     /// 随机装车件数（按车型，对齐单笔结单）
+    /// 优先用派车单实时车型 o.specs；applyList.carSpecs 是历史申请快照，车辆改型后可能残留旧值，
+    /// 不能让历史值覆盖当前车型。o.specs 为空时才回退到 applyList。
     private func randomLoadingNum(for o: PaicarDispatchOrder) -> String {
-        let specsText = [o.specs] + o.applyList.map { $0.carSpecs }
-        if specsText.contains(where: { $0.contains("9.6") }) {
-            return "\(Int.random(in: 2789...2946))"
-        } else if specsText.contains(where: { $0.contains("7.6") }) {
-            return "\(Int.random(in: 1755...1888))"
-        } else if specsText.contains(where: { $0.contains("5.3") }) {
-            return "\(Int.random(in: 823...987))"
+        if !o.specs.isEmpty, let r = paicarLoadingRange(for: o.specs) {
+            return "\(Int.random(in: r))"
+        }
+        for s in o.applyList.map({ $0.carSpecs }) {
+            if let r = paicarLoadingRange(for: s) {
+                return "\(Int.random(in: r))"
+            }
         }
         return ""
     }

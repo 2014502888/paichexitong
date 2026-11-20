@@ -252,3 +252,13 @@ func paicarMD5(_ input: String) -> String {
     }
     return digest.map { String(format: "%02x", $0) }.joined()
 }
+
+// MARK: - 车型 → 随机装车件数区间
+// 9.6 米：2789~2946；7.6 米：1755~1888；5.3 米：823~987
+// 用于单笔结单与批量结单的随机件数，优先取派车单实时车型 order.specs。
+func paicarLoadingRange(for specs: String) -> ClosedRange<Int>? {
+    if specs.contains("9.6") { return 2789...2946 }
+    if specs.contains("7.6") { return 1755...1888 }
+    if specs.contains("5.3") { return 823...987 }
+    return nil
+}
