@@ -72,14 +72,14 @@ jobs:
           mkdir -p build/ipabuild/Payload
           cp -R "$APP_PATH" build/ipabuild/Payload/
           cd build/ipabuild
-          zip -qr ../../gongzuozs.ipa Payload
+          zip -qr ../../工作助手.ipa Payload
           cd ../..
-          ls -la gongzuozs.ipa
+          ls -la 工作助手.ipa
 
       - name: Upload ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gongzuozs-ipa
-          path: gongzuozs.ipa
+          name: 工作助手-ipa
+          path: 工作助手.ipa
           if-no-files-found: error
           retention-days: 30

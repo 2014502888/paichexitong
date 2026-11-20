@@ -3,7 +3,8 @@ import UIKit
 
 // MARK: - 粘贴历史（外网查询）
 // 每次点「粘贴」且剪贴板有内容时记一条：时间 / 有效单号条数 / 原文。
-// 存本地 Documents/waiwang_paste_history.json，最多保留 100 条、单条正文截断 2 万字，超出丢最旧。
+// 存本地 Library/Application Support/waiwang_paste_history.json（不在文件APP里可见），
+// 最多保留 100 条、单条正文截断 2 万字，超出丢最旧。
 
 struct PasteHistoryItem: Codable, Identifiable {
     var id: UUID = UUID()
@@ -36,18 +37,40 @@ enum WaiwangPasteHistory {
     static let maxItems = 100
     static let maxContentLength = 20000
 
+    /// 历史文件放在 Library/Application Support/，不在 iOS「文件」APP 里可见；
+    /// 首次启动时把老版本 Documents/waiwang_paste_history.json 迁过来，不丢历史。
     private static var fileURL: URL {
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let dir = try! FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
         return dir.appendingPathComponent("waiwang_paste_history.json")
     }
 
+    /// 老路径（Documents），仅用于一次性迁移
+    private static let legacyURL: URL = {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return dir.appendingPathComponent("waiwang_paste_history.json")
+    }()
+
+    private static func migrateIfNeeded() {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: fileURL.path) { return }
+        guard fm.fileExists(atPath: legacyURL.path) else { return }
+        try? fm.copyItem(at: legacyURL, to: fileURL)
+    }
+
     static func load() -> [PasteHistoryItem] {
+        migrateIfNeeded()
         guard let data = try? Data(contentsOf: fileURL) else { return [] }
         return (try? JSONDecoder().decode([PasteHistoryItem].self, from: data)) ?? []
     }
 
     static func save(_ items: [PasteHistoryItem]) {
+        migrateIfNeeded()
         guard let data = try? JSONEncoder().encode(items) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
@@ -94,6 +117,7 @@ struct WaiwangPasteHistoryView: View {
     @State private var detail: PasteHistoryItem?
     /// 当前处于展开状态的日期集合；默认只展开"有记录的最近一天"，其余折叠
     @State private var expandedDays: Set<String> = []
+    @State private var toastMsg: String?
 
     private var isDark: Bool { colorScheme == .dark }
     private var fg: Color { isDark ? .white : .black }
@@ -154,6 +178,13 @@ struct WaiwangPasteHistoryView: View {
                 expandedDays = [latest]
             }
         }
+        .overlay(
+            Group {
+                if let msg = toastMsg {
+                    PaicarToast(text: msg, dark: isDark)
+                }
+            }
+        )
     }
 
     // MARK: 分组与折叠
@@ -202,32 +233,40 @@ struct WaiwangPasteHistoryView: View {
         .buttonStyle(.plain)
     }
 
-    /// 单条历史
+    /// 单条历史：整行点进详情，右侧「复制」直接复制全文（不用进详情）；
+    /// N 条标签固定宽度（容纳 99999），让「复制」按钮每行都在同一列位置
     private func historyRow(_ item: PasteHistoryItem) -> some View {
-        Button {
-            detail = item
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(item.timeText)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(fg)
-                    Spacer()
-                    Text("\(item.count) 条")
-                        .font(.system(size: 12))
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(item.timeText)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(fg)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = item.content
+                    toastMsg = "已复制 \(item.count) 条单号"
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { toastMsg = nil }
+                } label: {
+                    Text("复制")
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.blue)
+                        .padding(.horizontal, 6)
                 }
-                Text(item.summary)
+                .buttonStyle(.plain)
+                Text("\(item.count) 条")
                     .font(.system(size: 12))
-                    .foregroundColor(hintColor)
-                    .lineLimit(1)
+                    .foregroundColor(.blue)
+                    .frame(width: 56, alignment: .trailing)
             }
-            .padding(.vertical, 2)
-            // 整行可点：撑满整行宽度并让空白处也吃触摸，不再需要点到文字上
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            Text(item.summary)
+                .font(.system(size: 12))
+                .foregroundColor(hintColor)
+                .lineLimit(1)
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { detail = item }
     }
 
     /// 左滑删除单条：只删这一条，其余日期与条目不受影响
