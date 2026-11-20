@@ -250,9 +250,9 @@ struct WaiwangPasteHistoryView: View {
                     Text("复制")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.blue)
-                        .padding(.horizontal, 6)
                 }
                 .buttonStyle(.plain)
+                Spacer()
                 Text("\(item.count) 条")
                     .font(.system(size: 12))
                     .foregroundColor(.blue)
