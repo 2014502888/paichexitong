@@ -131,7 +131,6 @@ struct WangzhizhushouWebView: UIViewRepresentable {
         /// 最近一次导航类型（WKNavigation 无 navigationType，从 navigationAction 记录）
         private var lastNavigationType: WKNavigationType = .other
         private var didLoad = false
-        private var didAutoFill = false
         private var pendingDownloadFilename: String?
 
         init(_ parent: WangzhizhushouWebView) {
@@ -243,21 +242,29 @@ struct WangzhizhushouWebView: UIViewRepresentable {
         }
 
         // MARK: 自动填充（对应安卓 autofillCredentials，JS 注入账号密码）
+        // 关键：页面上没有密码框就不填（首页/帖子页没有 password 输入框，
+        //      避免把账号误填进搜索框）；用户名也只认 name/id 明确是账号的输入框，
+        //      不再用 input[type="text"] 通配（那会命中搜索框）。
+        //      每次页面加载都跑一次 JS：没密码框时直接 return，幂等无副作用；
+        //      这样首页跑一次不填，用户进到登录页时仍会自动填入。
         private func autoFillIfNeeded(_ webView: WKWebView) {
-            guard !didAutoFill, let url = webView.url else { return }
+            guard let url = webView.url else { return }
             let host = WangzhizhushouConfig.host(of: url.absoluteString)
             guard let cred = WebPasswordStore.get(host) else { return }
-            didAutoFill = true
             let safeAccount = String(data: try! JSONSerialization.data(withJSONObject: [cred.0]), encoding: .utf8)!
                 .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
             let safePassword = String(data: try! JSONSerialization.data(withJSONObject: [cred.1]), encoding: .utf8)!
                 .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
             let script = """
             (function() {
-                var u = document.querySelector('input[type="text"], input[type="email"], input[type="tel"], input[name*="user" i], input[name*="name" i], input[name*="account" i], input[name*="login" i], input[id*="user" i], input[id*="name" i]');
-                var p = document.querySelector('input[type="password"], input[name*="pass" i], input[id*="pass" i]');
+                var p = document.querySelector('input[type="password"]');
+                if (!p) return;
+                var u = document.querySelector(
+                    'input[name*="user" i], input[name*="account" i], input[name*="login" i], input[name*="username" i],' +
+                    'input[id*="user" i], input[id*="account" i], input[id*="login" i], input[id*="username" i]'
+                );
                 if (u) { u.value = \(safeAccount); u.dispatchEvent(new Event('input', {bubbles:true})); u.dispatchEvent(new Event('change', {bubbles:true})); }
-                if (p) { p.value = \(safePassword); p.dispatchEvent(new Event('input', {bubbles:true})); p.dispatchEvent(new Event('change', {bubbles:true})); }
+                p.value = \(safePassword); p.dispatchEvent(new Event('input', {bubbles:true})); p.dispatchEvent(new Event('change', {bubbles:true}));
             })();
             """
             webView.evaluateJavaScript(script, completionHandler: nil)
