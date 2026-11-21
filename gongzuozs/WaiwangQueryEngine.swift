@@ -315,32 +315,26 @@ final class WaiwangQueryEngine: ObservableObject {
         }
     }
 
-    @MainActor
-    private func runRequery(nums: [String], generation: Int, start: Date) async {
-        // 二次查询：并发用 requeryConcurrency（默认 4，可手动调），每条错开 300ms 起步（防限流）
-        let semaphore = AsyncSemaphore(value: max(1, requeryConcurrency))
-        var collected: Int = 0
+    /// 二次查询执行体：非隔离（不跑在主线程），避免 300ms 错峰的串行 await 把主线程和结果收集一起卡住。
+    /// 错峰改到每个子任务内部自己做，for 循环能立刻把所有任务丢进 group，进度条马上开始动。
+    /// 所有 @Published 状态通过 MainActor.run 回写。
+    private nonisolated func runRequery(nums: [String], generation: Int, start: Date) async {
+        let limit = await MainActor.run { self.requeryConcurrency }
+        let sem = AsyncSemaphore(value: max(1, limit))
+        var collected = 0
 
         await withTaskGroup(of: (String, WaiwangMailResult).self) { group in
             for (i, num) in nums.enumerated() {
-                if Task.isCancelled { break }
-                // 起步错峰：第 2 条起每加一条等 300ms
-                if i > 0 {
-                    do { try await Task.sleep(nanoseconds: 300_000_000) } catch { break }
-                }
-                if Task.isCancelled { break }
-
                 group.addTask {
-                    await semaphore.wait()
-                    defer { semaphore.signal() }
-
-                    if Task.isCancelled {
-                        return (num, WaiwangMailResult(
-                            mailNum: num,
-                            status: .failed("已取消"), error: "已取消",
-                            traces: []
-                        ))
+                    // 错峰：前 limit 条分别延迟 0 / 300 / 600 / 900ms，之后的统一按一档 300ms 起，
+                    // 避免 i×300ms 无限累积（100 条要等 30 秒）
+                    let stagger = Double(min(i, limit)) * 0.3
+                    if stagger > 0 {
+                        try? await Task.sleep(nanoseconds: UInt64(stagger * 1_000_000_000))
                     }
+
+                    await sem.wait()
+                    defer { sem.signal() }
 
                     // 二次查询只重试 1 次（温和一点，别再被限流）
                     var outcome: FetchResult = await WaiwangTrackAPI.fetch(num)
@@ -362,25 +356,31 @@ final class WaiwangQueryEngine: ObservableObject {
             }
 
             for await (num, result) in group {
-                guard generation == self.requeryGeneration else { break }
+                let currentGen = await MainActor.run { self.requeryGeneration }
+                guard generation == currentGen else { break }
                 collected += 1
-                requeryCompleted = collected
-                requeryApplied.insert(num)
-                Self.applyRequeryResult(result, into: &self.results)
+                let done = collected
+                await MainActor.run {
+                    self.requeryCompleted = done
+                    self.requeryApplied.insert(num)
+                    Self.applyRequeryResult(result, into: &self.results)
+                }
             }
         }
 
         // 收尾
-        if generation == requeryGeneration {
-            isRequerying = false
-            requeryTask = nil
-            requeryTicker.stop()
-            requeryElapsedSeconds = Date().timeIntervalSince(start)
-            if requeryBackgroundTaskID != .invalid {
-                UIApplication.shared.endBackgroundTask(requeryBackgroundTaskID)
-                requeryBackgroundTaskID = .invalid
+        await MainActor.run {
+            if generation == self.requeryGeneration {
+                self.isRequerying = false
+                self.requeryTask = nil
+                self.requeryTicker.stop()
+                self.requeryElapsedSeconds = Date().timeIntervalSince(start)
+                if self.requeryBackgroundTaskID != .invalid {
+                    UIApplication.shared.endBackgroundTask(self.requeryBackgroundTaskID)
+                    self.requeryBackgroundTaskID = .invalid
+                }
+                self.renderToken += 1
             }
-            renderToken += 1
         }
     }
 
