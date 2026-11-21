@@ -416,8 +416,10 @@ struct WaiwangView: View {
         if currentList.isEmpty {
             emptyPlaceholder
         } else {
+            // 列表不再用 .id() 强制整体重建：
+            // 行 id 由引擎按「批次-输入位置」分配，稳定不变，SwiftUI 只做增量更新，
+            // 查询完成 / 停止时都不会把滚动位置拉回顶部
             resultList
-                .id(engine.renderToken)   // 查询完成时整体重建，避免首帧显示旧行内容
             if selectionMode && selectedTab == .success {
                 copyButtonBar
             }

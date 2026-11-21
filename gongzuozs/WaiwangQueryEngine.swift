@@ -25,8 +25,10 @@ final class WaiwangQueryEngine: ObservableObject {
     @Published var requeryElapsedSeconds: Double = 0   // 重查用时（失败页显示，不动首查用时）
 
     @Published private(set) var results: [WaiwangMailResult] = []
-    // 查询完成时递增，强制结果列表整体重建一次（保证首帧渲染就是最新数据）
-    @Published var renderToken = 0
+    // 批次代号：每次新首查 +1，拼进每行 id（"批次-输入位置"）。
+    // 同一批次内行 id 永远不变（结果乱序到达、列表重排、停止补「已取消」都不会改 id），
+    // 列表只做增量更新、不整表重建，滚动位置不会跳；换一批查询时 id 全变，不会复用上一批的行视图
+    private var batchID = 0
 
     private var currentTask: Task<Void, Never>?
     private var requeryTask: Task<Void, Never>?
@@ -137,6 +139,7 @@ final class WaiwangQueryEngine: ObservableObject {
         allNums = nums
         firstCollected = [:]
         firstResultCount = 0
+        batchID += 1
 
         backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "KDAppQuery") {
             UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
@@ -166,26 +169,24 @@ final class WaiwangQueryEngine: ObservableObject {
         ticker.stop()
         isQuerying = false
 
-        // 先把「已经收到、但节流还没重建进 results」的结果补进来，
-        // 否则这些单号会被当成没查到、误标成"已取消"，丢掉刚拿到的真实结果
-        if !firstCollected.isEmpty {
-            let ordered = (0..<allNums.count).compactMap { firstCollected[$0] }
-            if !ordered.isEmpty {
-                results = Self.markDuplicates(ordered)
+        // 按输入顺序把这一批行一次性备齐：
+        // - 已经收到的用真实结果（含节流还没重建进 results 的，不会再被误标已取消）
+        // - 还没收到的补「已取消」
+        // 行 id 统一是「批次-输入位置」，与数组长度、位置都无关，
+        // 所以这一步只是增量更新（旧行原样保留、缺的补上），列表不会整表重建、不会跳回顶部
+        var rebuilt: [WaiwangMailResult] = []
+        rebuilt.reserveCapacity(allNums.count)
+        for (i, num) in allNums.enumerated() {
+            if var r = firstCollected[i] {
+                if r.id.isEmpty { r.id = "\(batchID)-\(i)" }
+                rebuilt.append(r)
+            } else {
+                var cancelled = WaiwangMailResult(mailNum: num, status: .failed("已取消"), error: "已取消", traces: [])
+                cancelled.id = "\(batchID)-\(i)"
+                rebuilt.append(cancelled)
             }
         }
-
-        // 给所有还没进 results 的单号补"已取消"（修手动停止时在途/排队单号直接消失、不归失败）
-        let existing = Set(results.map(\.mailNum))
-        let cancelled = allNums.filter { !existing.contains($0) }.map { num in
-            WaiwangMailResult(mailNum: num, status: .failed("已取消"), error: "已取消", traces: [])
-        }
-        if !cancelled.isEmpty {
-            var combined = results + cancelled
-            combined = Self.markDuplicates(combined)
-            results = combined
-            renderToken += 1
-        }
+        results = Self.markDuplicates(rebuilt)
 
         if backgroundTaskID != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTaskID)
@@ -208,7 +209,6 @@ final class WaiwangQueryEngine: ObservableObject {
                 isQuerying = false
                 ticker.stop()
                 elapsedSeconds = Date().timeIntervalSince(start)
-                renderToken += 1
             }
         }
 
@@ -223,7 +223,9 @@ final class WaiwangQueryEngine: ObservableObject {
                 self.completed = done
             },
             onResult: { index, result in
-                self.firstCollected[index] = result
+                var stamped = result
+                stamped.id = "\(self.batchID)-\(index)"   // 稳定行 id：批次 + 输入位置
+                self.firstCollected[index] = stamped
                 self.firstResultCount += 1
                 if self.firstResultCount % step == 0 {
                     self.rebuildFirstResults(total: nums.count)
@@ -301,7 +303,6 @@ final class WaiwangQueryEngine: ObservableObject {
                 results[idx].error = "已取消"
             }
         }
-        renderToken += 1
     }
 
     @MainActor
@@ -316,7 +317,6 @@ final class WaiwangQueryEngine: ObservableObject {
                 requeryTask = nil
                 requeryTicker.stop()
                 requeryElapsedSeconds = Date().timeIntervalSince(start)
-                renderToken += 1
             }
         }
 
@@ -505,7 +505,9 @@ final class WaiwangQueryEngine: ObservableObject {
     }
 
     /// 按输入顺序识别重复：第一个出现的保留原结果，后续重复的复制首条结果并标「重复」。
-    /// 用「单号 -> 首条下标」表定位，避免 out.first(where:) 在循环里 O(n²)（3 万条会明显卡顿）
+    /// 行 id 由引擎按「批次-输入位置」提前分配，这里一律保留，绝不按数组位置重算——
+    /// 位置一变 id 就变会让 SwiftUI 当成删旧行插新行（闪烁），id 稳定才能增量更新。
+    /// 用「单号 -> 首条下标」表定位，O(n)。
     private static func markDuplicates(_ list: [WaiwangMailResult]) -> [WaiwangMailResult] {
         var seenIndex: [String: Int] = [:]
         seenIndex.reserveCapacity(list.count)
@@ -517,12 +519,13 @@ final class WaiwangQueryEngine: ObservableObject {
                 dup.mailNum = r.mailNum
                 dup.status = .duplicate
                 dup.isDuplicate = true
-                dup.id = "\(r.mailNum)-d-\(out.count)"
+                // 重复行用「它自己」的稳定 id（每行输入位置唯一），不用原型 id
+                dup.id = r.id.isEmpty ? "\(r.mailNum)-d-\(out.count)" : r.id
                 out.append(dup)
             } else {
                 var kept = r
-                kept.id = "\(r.mailNum)-\(out.count)"
-                seenIndex[r.mailNum] = out.count
+                if kept.id.isEmpty { kept.id = "\(kept.mailNum)-\(out.count)" }   // 兜底，正常不会走到
+                seenIndex[kept.mailNum] = out.count
                 out.append(kept)
             }
         }
