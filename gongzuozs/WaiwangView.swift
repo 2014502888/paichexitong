@@ -33,8 +33,8 @@ struct WaiwangView: View {
     var body: some View {
         VStack(spacing: 0) {
             inputSection
-            if engine.isQuerying { progressBar }
-            if !engine.results.isEmpty || engine.isQuerying {
+            if engine.isQuerying || engine.isRequerying { progressBar }
+            if !engine.results.isEmpty || engine.isQuerying || engine.isRequerying {
                 statsAndTabs
             }
             resultContent
@@ -134,7 +134,7 @@ struct WaiwangView: View {
                     .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
                 UndoDisabledTextView(
                     text: $engine.inputText,
-                    isEditable: !engine.isQuerying,
+                    isEditable: !engine.isQuerying && !engine.isRequerying,
                     resetCaretToken: resetCaretToken,
                     onPaste: { str in
                         recordPaste(str)
@@ -147,8 +147,10 @@ struct WaiwangView: View {
 
             // 🆕 提示/状态文字：移到输入框下方
             HStack(spacing: 8) {
-                // 查询中：XX 个正在查询；查询后：已查询数量；输入中：实时有效单号数；空输入：提示文字
-                if engine.total > 0 {
+                // 查询中：XX 个正在查询；查询后：已查询数量；二次查询中：二次查询 N/M（已排除 K）；输入中：实时有效单号数
+                if engine.isRequerying {
+                    Text("二次查询 \(engine.requeryCompleted)/\(engine.requeryTotal)（已排除 \(engine.requeryExcluded) 个无物流信息）")
+                } else if engine.total > 0 {
                     if engine.isQuerying {
                         Text("\(engine.total) 个正在查询")
                     } else {
@@ -189,9 +191,9 @@ struct WaiwangView: View {
                     } label: {
                         Image(systemName: "minus.circle.fill")
                             .font(.title3)
-                            .foregroundColor(engine.isQuerying ? Color.gray.opacity(0.4) : Color.blue)
+                            .foregroundColor(engine.isQuerying || engine.isRequerying ? Color.gray.opacity(0.4) : Color.blue)
                     }
-                    .disabled(engine.isQuerying)
+                    .disabled(engine.isQuerying || engine.isRequerying)
 
                     Text("\(engine.concurrency)并发")
                         .font(.caption)
@@ -203,9 +205,9 @@ struct WaiwangView: View {
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.title3)
-                            .foregroundColor(engine.isQuerying ? Color.gray.opacity(0.4) : Color.blue)
+                            .foregroundColor(engine.isQuerying || engine.isRequerying ? Color.gray.opacity(0.4) : Color.blue)
                     }
-                    .disabled(engine.isQuerying)
+                    .disabled(engine.isQuerying || engine.isRequerying)
                 }
 
                 Button {
@@ -233,16 +235,20 @@ struct WaiwangView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(engine.isQuerying ? Color.gray.opacity(0.3) : (engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.gray : Color.blue))
-                    .foregroundColor(engine.isQuerying ? .gray : .white)
+                    .background(engine.isQuerying || engine.isRequerying ? Color.gray.opacity(0.3) : (engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.gray : Color.blue))
+                    .foregroundColor(engine.isQuerying || engine.isRequerying ? .gray : .white)
                     .cornerRadius(10)
                 }
-                .disabled(engine.isQuerying || engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(engine.isQuerying || engine.isRequerying || engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                // 停止按钮（查询中才显示）
-                if engine.isQuerying {
+                // 停止按钮（首查/二次查询中都显示；二次查询时停的是二次查询）
+                if engine.isQuerying || engine.isRequerying {
                     Button {
-                        engine.cancel()
+                        if engine.isRequerying {
+                            engine.cancelRequery()
+                        } else {
+                            engine.cancel()
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             RoundedRectangle(cornerRadius: 2)
@@ -272,11 +278,18 @@ struct WaiwangView: View {
 
     private var progressBar: some View {
         VStack(spacing: 4) {
-            ProgressView(value: Double(engine.completed), total: Double(max(engine.total, 1)))
+            ProgressView(value: Double(engine.isRequerying ? engine.requeryCompleted : engine.completed),
+                         total: Double(max(engine.isRequerying ? engine.requeryTotal : engine.total, 1)))
                 .tint(.blue)
-            Text("\(engine.completed) / \(engine.total)")
-                .font(.caption)
-                .foregroundColor(.secondary)
+            if engine.isRequerying {
+                Text("二次查询 \(engine.requeryCompleted) / \(engine.requeryTotal)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else {
+                Text("\(engine.completed) / \(engine.total)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
         }
         .padding(.horizontal)
         .padding(.bottom, 6)
@@ -327,6 +340,16 @@ struct WaiwangView: View {
                 }
                 // 复制全部按钮只在失败标签页显示
                 if selectedTab == .failed && !engine.failedResults.isEmpty {
+                    // 二次查询：只查非"无物流信息"的失败项，并发4、错开300ms
+                    if engine.canStartRequery {
+                        Button {
+                            engine.startRequery()
+                        } label: {
+                            Text("二次查询")
+                                .font(.caption)
+                                .foregroundColor(.blue)
+                        }
+                    }
                     Button {
                         copyAllFailedMailNums()
                     } label: {

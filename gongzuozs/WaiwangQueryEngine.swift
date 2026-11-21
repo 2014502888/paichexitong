@@ -14,18 +14,34 @@ final class WaiwangQueryEngine: ObservableObject {
     // 🆕 并发查询数：可调 1~20，默认 8（实测服务器吞吐约4~5单/秒，8并发性价比最高）
     @Published var concurrency = 8
 
+    // 🆕 二次查询状态
+    @Published var isRequerying = false
+    @Published var requeryTotal = 0
+    @Published var requeryCompleted = 0
+    @Published var requeryExcluded = 0   // 被排除的"无物流信息"条数
+
     @Published private(set) var results: [WaiwangMailResult] = []
     // 查询完成时递增，强制结果列表整体重建一次（保证首帧渲染就是最新数据）
     @Published var renderToken = 0
 
     private var currentTask: Task<Void, Never>?
+    private var requeryTask: Task<Void, Never>?
     // 代际标记：每次 start 自增，旧任务（被 cancel 或已被新任务取代）据此识别自己已失效，
     // 不再更新 UI / 不再碰后台任务，彻底杜绝"停止后再查询时旧任务结果覆盖新任务"的竞态
     private var generation = 0
+    private var requeryGeneration = 0
+    // 记录首查的全部单号，停止时用于给未收集到的单号补"已取消"
+    private var allNums: [String] = []
+    // 二次查询正在跑的单号列表，用于停止时给未回填的补"已取消"
+    private var requeryNums: [String] = []
+    private var requeryApplied: Set<String> = []
+    // 首查实际用时冻结，二次查询不覆盖
+    private var firstBatchElapsed: Double = 0
     private let ticker = Ticker()
 
     deinit {
         currentTask?.cancel()
+        requeryTask?.cancel()
         ticker.stop()
         if backgroundTaskID != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTaskID)
@@ -46,13 +62,10 @@ final class WaiwangQueryEngine: ObservableObject {
         }
         switch successSort {
         case .original:
-            // 原始顺序（按 results 数组顺序，也就是用户输入顺序）
             return list
         case .traceCountAsc:
-            // 轨迹最少到最多
             return list.sorted { $0.traces.count < $1.traces.count }
         case .traceCountDesc:
-            // 轨迹最多到最少
             return list.sorted { $0.traces.count > $1.traces.count }
         }
     }
@@ -81,20 +94,27 @@ final class WaiwangQueryEngine: ObservableObject {
     var failedCount: Int { failedResults.count }
     var duplicateCount: Int { duplicateResults.count }
 
+    /// 是否可以发起二次查询：非查询态 + 失败页里存在非"无物流信息"的单号
+    var canStartRequery: Bool {
+        !isQuerying && !isRequerying && results.contains {
+            $0.status.isFailed && $0.error != "无物流信息"
+        }
+    }
+
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     func start() {
         // 防止重复点击
-        guard !isQuerying else { return }
+        guard !isQuerying, !isRequerying else { return }
 
         let nums = WaiwangTrackParsing.parseInput(inputText)
         guard !nums.isEmpty else { return }
 
         let startDate = Date()
+        allNums = nums
 
         // 申请后台任务时间，让应用切到后台也能继续查询
         backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "KDAppQuery") {
-            // 后台时间快用完了，结束任务
             UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
             self.backgroundTaskID = .invalid
         }
@@ -103,6 +123,7 @@ final class WaiwangQueryEngine: ObservableObject {
         completed = 0
         results = []
         isQuerying = true
+        firstBatchElapsed = 0
 
         generation += 1
         let gen = generation
@@ -120,17 +141,77 @@ final class WaiwangQueryEngine: ObservableObject {
         currentTask = nil
         ticker.stop()
         isQuerying = false
-        // 结束后台任务
+
+        // 给所有还没进 results 的单号补"已取消"（修：手动停止时在途/排队的单号直接消失，不归失败）
+        let existing = Set(results.map(\.mailNum))
+        let cancelled = allNums.filter { !existing.contains($0) }.map { num in
+            WaiwangMailResult(
+                mailNum: num,
+                status: .failed("已取消"),
+                error: "已取消",
+                traces: []
+            )
+        }
+        if !cancelled.isEmpty {
+            var combined = results + cancelled
+            combined = Self.markDuplicates(combined)
+            results = combined
+            renderToken += 1
+        }
+
         if backgroundTaskID != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTaskID)
             backgroundTaskID = .invalid
         }
     }
 
+    // MARK: - 二次查询
+
+    func startRequery() {
+        guard !isQuerying, !isRequerying else { return }
+
+        // 失败页里不是"无物流信息"的单号，同一单号只查一次
+        var seen = Set<String>()
+        let nums = results.filter { $0.status.isFailed && $0.error != "无物流信息" }.compactMap { r -> String? in
+            if seen.contains(r.mailNum) { return nil }
+            seen.insert(r.mailNum)
+            return r.mailNum
+        }
+        guard !nums.isEmpty else { return }
+
+        requeryExcluded = results.filter { $0.status.isFailed && $0.error == "无物流信息" }.count
+        requeryNums = nums
+        requeryApplied = []
+        isRequerying = true
+        requeryTotal = nums.count
+        requeryCompleted = 0
+
+        requeryGeneration += 1
+        let gen = requeryGeneration
+        requeryTask = Task { [weak self] in
+            await self?.runRequery(nums: nums, generation: gen)
+        }
+    }
+
+    func cancelRequery() {
+        requeryGeneration += 1
+        requeryTask?.cancel()
+        requeryTask = nil
+        isRequerying = false
+
+        // 给还没回填的单号补"已取消"
+        for num in requeryNums where !requeryApplied.contains(num) {
+            if let idx = results.firstIndex(where: { $0.mailNum == num && $0.status.isFailed }) {
+                results[idx].status = .failed("已取消")
+                results[idx].error = "已取消"
+            }
+        }
+        renderToken += 1
+    }
+
     @MainActor
     private func run(nums: [String], start: Date, generation: Int) async {
         defer {
-            // 结束后台任务
             if backgroundTaskID != .invalid {
                 UIApplication.shared.endBackgroundTask(backgroundTaskID)
                 backgroundTaskID = .invalid
@@ -139,15 +220,14 @@ final class WaiwangQueryEngine: ObservableObject {
             if !Task.isCancelled && generation == self.generation {
                 isQuerying = false
                 ticker.stop()
-                elapsedSeconds = Date().timeIntervalSince(start)
-                renderToken += 1   // 强制结果列表重建，确保成功页首帧就带胶囊
+                let elapsed = Date().timeIntervalSince(start)
+                elapsedSeconds = elapsed
+                firstBatchElapsed = elapsed   // 冻结首查用时，二次查询不覆盖
+                renderToken += 1
             }
         }
 
-        // 🆕 并发数改为可配置（1~20，界面可调），默认 8
         let semaphore = AsyncSemaphore(value: max(1, concurrency))
-
-        // 用 task group 收集结果
         var collected: [Int: WaiwangMailResult] = [:]
 
         await withTaskGroup(of: (index: Int, result: WaiwangMailResult).self) { group in
@@ -166,7 +246,7 @@ final class WaiwangQueryEngine: ObservableObject {
                         ))
                     }
 
-                    // 先判断单号长度，必须正好13位，不是的直接失败，标签"非正确单号"
+                    // 先判断单号长度，必须正好13位
                     if num.count != 13 {
                         return (index, WaiwangMailResult(
                             mailNum: num,
@@ -176,18 +256,11 @@ final class WaiwangQueryEngine: ObservableObject {
                     }
 
                     // 重试逻辑：失败自动重试2次
-                    var outcome: FetchResult
-                    outcome = await WaiwangTrackAPI.fetch(num)
+                    var outcome: FetchResult = await WaiwangTrackAPI.fetch(num)
                     var retryCount = 0
-                    func shouldRetry() -> Bool {
-                        switch outcome {
-                        case .success: return false
-                        case .notFound, .error: return true
-                        }
-                    }
-                    while retryCount < 2 && shouldRetry() {
+                    while retryCount < 2 {
+                        if case .success = outcome { break }
                         retryCount += 1
-                        // 稍微等一下再重试
                         try? await Task.sleep(nanoseconds: 500_000_000)
                         outcome = await WaiwangTrackAPI.fetch(num)
                     }
@@ -198,74 +271,12 @@ final class WaiwangQueryEngine: ObservableObject {
                         error: nil,
                         traces: []
                     )
-
-                    switch outcome {
-                    case .success(let raws):
-                        result.traces = raws.map(WaiwangTrackParsing.traceNode)
-                        result.status = .success
-                        result.isDuplicate = false
-
-                        // 填充导出字段
-                        if let first = raws.first, let last = raws.last {
-                            result.lastTime = last.operatingTime ?? ""
-                            result.statusText = last.remark ?? ""
-                            result.statusCode = last.code ?? ""
-                            result.traceLen = raws.count
-                            result.province = last.provName ?? ""
-                            result.city = last.cityName ?? ""
-                            result.orgName = last.orgName ?? ""
-                            result.orgCode = last.orgCode ?? ""
-                            result.acceptTime = first.operatingTime ?? ""
-                            result.acceptInfo = first.remark ?? ""
-                            result.acceptProvince = first.provName ?? ""
-                            result.acceptCity = first.cityName ?? ""
-                            result.acceptOrg = first.orgName ?? ""
-                            // 计算历时：最早一条 - 最晚一条（不管顺序，同时取 operatingTime 和 acceptTime）
-                            let times = raws.compactMap { trace -> Date? in
-                                if let t = trace.operatingTime, let d = WaiwangTrackParsing.parseDate(t) { return d }
-                                if let t = trace.acceptTime, let d = WaiwangTrackParsing.parseDate(t) { return d }
-                                return nil
-                            }
-                            if let earliest = times.min(), let latest = times.max() {
-                                let interval = latest.timeIntervalSince(earliest)
-                                result.durationText = formatInterval(interval)
-                            } else {
-                                result.durationText = "-"
-                            }
-                            // 计算耗时：第一条到妥投时间（没妥投就到最后一条）
-                            result.durationToDeliverText = calculateDurationToDeliver(raws: raws)
-                            result.isCancelled = raws.contains { $0.remark?.contains("按寄件人指定地址投递") ?? false }
-                            result.isChangedAddr = raws.contains { $0.remark?.contains("按修改后收件人地址投递") ?? false }
-                            result.isRejected = raws.contains { $0.remark?.contains("退件封发，拒收") ?? false }
-                            result.isIntercepted = raws.contains { $0.remark?.contains("寄件人取消寄件") ?? false }
-                            // 投递员：取最后一条派送信息里的快递员（拒收退回后再派送时取最终派送员，与电脑端一致）
-                            for t in raws {
-                                if let remark = t.remark, remark.contains("快递员") {
-                                    if let range = remark.range(of: "快递员【") {
-                                        let start = range.upperBound
-                                        let end = remark[start...].firstIndex(of: "，") ?? remark.endIndex
-                                        let name = String(remark[start..<end])
-                                        if name.hasPrefix("电话") { continue }   // 跳过"快递员【电话:…】"这类无姓名记录
-                                        result.sender = name
-                                    }
-                                }
-                            }
-                        }
-                    case .notFound:
-                        result.status = .failed("无物流信息")
-                        result.error = "无物流信息"
-                    case .error(let message):
-                        result.status = .failed(message)
-                        result.error = message
-                    }
-
+                    Self.applyOutcome(outcome, to: &result)
                     return (index, result)
                 }
             }
 
-            // 收集结果，更新 UI
             for await (index, result) in group {
-                // 任务已被取消或已被新任务取代时，不再更新 UI 状态，避免旧任务结果覆盖新任务
                 guard generation == self.generation else { break }
                 collected[index] = result
                 completed = collected.count
@@ -275,8 +286,147 @@ final class WaiwangQueryEngine: ObservableObject {
         }
     }
 
+    @MainActor
+    private func runRequery(nums: [String], generation: Int) async {
+        // 二次查询：并发 4，每条错开 300ms 起步（防限流）
+        let semaphore = AsyncSemaphore(value: 4)
+        var collected: Int = 0
+
+        await withTaskGroup(of: (String, WaiwangMailResult).self) { group in
+            for (i, num) in nums.enumerated() {
+                if Task.isCancelled { break }
+                // 起步错峰：第 2 条起每加一条等 300ms
+                if i > 0 {
+                    do { try await Task.sleep(nanoseconds: 300_000_000) } catch { break }
+                }
+                if Task.isCancelled { break }
+
+                group.addTask {
+                    await semaphore.wait()
+                    defer { semaphore.signal() }
+
+                    if Task.isCancelled {
+                        return (num, WaiwangMailResult(
+                            mailNum: num,
+                            status: .failed("已取消"), error: "已取消",
+                            traces: []
+                        ))
+                    }
+
+                    // 二次查询只重试 1 次（温和一点，别再被限流）
+                    var outcome: FetchResult = await WaiwangTrackAPI.fetch(num)
+                    if case .success = outcome {
+                    } else {
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        outcome = await WaiwangTrackAPI.fetch(num)
+                    }
+
+                    var result = WaiwangMailResult(
+                        mailNum: num,
+                        status: .failed("Unknown error"),
+                        error: nil,
+                        traces: []
+                    )
+                    Self.applyOutcome(outcome, to: &result)
+                    return (num, result)
+                }
+            }
+
+            for await (num, result) in group {
+                guard generation == self.requeryGeneration else { break }
+                collected += 1
+                requeryCompleted = collected
+                requeryApplied.insert(num)
+                Self.applyRequeryResult(result, into: &self.results)
+            }
+        }
+
+        // 收尾
+        if generation == requeryGeneration {
+            isRequerying = false
+            requeryTask = nil
+            renderToken += 1
+            // 耗时保持 firstBatchElapsed，不动 elapsedSeconds
+        }
+    }
+
+    // MARK: - 结果填充（首查/二次查询共用）
+
+    /// 把一次 fetch 的结果落到 result 上（成功/无物流/错误三种分支）
+    private static func applyOutcome(_ outcome: FetchResult, to result: inout WaiwangMailResult) {
+        switch outcome {
+        case .success(let raws):
+            result.traces = raws.map(WaiwangTrackParsing.traceNode)
+            result.status = .success
+            result.isDuplicate = false
+            fillSuccessFields(&result, raws: raws)
+        case .notFound:
+            result.status = .failed("无物流信息")
+            result.error = "无物流信息"
+        case .error(let message):
+            result.status = .failed(message)
+            result.error = message
+        }
+    }
+
+    /// 成功时把导出字段全部填上（与首查同一套口径）
+    private static func fillSuccessFields(_ result: inout WaiwangMailResult, raws: [MailTraceRaw]) {
+        guard let first = raws.first, let last = raws.last else { return }
+        result.lastTime = last.operatingTime ?? ""
+        result.statusText = last.remark ?? ""
+        result.statusCode = last.code ?? ""
+        result.traceLen = raws.count
+        result.province = last.provName ?? ""
+        result.city = last.cityName ?? ""
+        result.orgName = last.orgName ?? ""
+        result.orgCode = last.orgCode ?? ""
+        result.acceptTime = first.operatingTime ?? ""
+        result.acceptInfo = first.remark ?? ""
+        result.acceptProvince = first.provName ?? ""
+        result.acceptCity = first.cityName ?? ""
+        result.acceptOrg = first.orgName ?? ""
+
+        let times = raws.compactMap { trace -> Date? in
+            if let t = trace.operatingTime, let d = WaiwangTrackParsing.parseDate(t) { return d }
+            if let t = trace.acceptTime, let d = WaiwangTrackParsing.parseDate(t) { return d }
+            return nil
+        }
+        if let earliest = times.min(), let latest = times.max() {
+            result.durationText = formatInterval(latest.timeIntervalSince(earliest))
+        } else {
+            result.durationText = "-"
+        }
+        result.durationToDeliverText = calculateDurationToDeliver(raws: raws)
+        result.isCancelled = raws.contains { $0.remark?.contains("按寄件人指定地址投递") ?? false }
+        result.isChangedAddr = raws.contains { $0.remark?.contains("按修改后收件人地址投递") ?? false }
+        result.isRejected = raws.contains { $0.remark?.contains("退件封发，拒收") ?? false }
+        result.isIntercepted = raws.contains { $0.remark?.contains("寄件人取消寄件") ?? false }
+
+        for t in raws {
+            guard let remark = t.remark, remark.contains("快递员") else { continue }
+            if let range = remark.range(of: "快递员【") {
+                let start = range.upperBound
+                let end = remark[start...].firstIndex(of: "，") ?? remark.endIndex
+                let name = String(remark[start..<end])
+                if name.hasPrefix("电话") { continue }
+                result.sender = name
+            }
+        }
+    }
+
+    /// 二次查询结果回填：只更新对应单号的失败行，成功行一字不动
+    private static func applyRequeryResult(_ newResult: WaiwangMailResult, into results: inout [WaiwangMailResult]) {
+        guard let idx = results.firstIndex(where: { $0.mailNum == newResult.mailNum && $0.status.isFailed }) else {
+            return
+        }
+        var updated = newResult
+        // 保留行 id，避免 SwiftUI 把它当新行导致闪动
+        updated.id = results[idx].id
+        results[idx] = updated
+    }
+
     // 按输入顺序识别重复：第一个出现的单号保留原结果，后续重复的单号
-    // 复制第一个的结果并标记 status = .duplicate / isDuplicate = true（不依赖网络等待，稳定可靠）
+    // 复制第一个的结果并标记 status = .duplicate / isDuplicate = true
     private static func markDuplicates(_ list: [WaiwangMailResult]) -> [WaiwangMailResult] {
         var seen = Set<String>()
         var out: [WaiwangMailResult] = []
@@ -287,12 +437,12 @@ final class WaiwangQueryEngine: ObservableObject {
                     dup.mailNum = r.mailNum
                     dup.status = .duplicate
                     dup.isDuplicate = true
-                    dup.id = "\(r.mailNum)-d-\(out.count)"   // 独立 id，避免与首条共用行身份
+                    dup.id = "\(r.mailNum)-d-\(out.count)"
                     out.append(dup)
                 }
             } else {
                 var kept = r
-                kept.id = "\(r.mailNum)-\(out.count)"         // 稳定唯一 id，增量更新不闪
+                kept.id = "\(r.mailNum)-\(out.count)"
                 seen.insert(r.mailNum)
                 out.append(kept)
             }
@@ -358,6 +508,7 @@ private final class AsyncSemaphore {
         }
     }
 }
+
 // MARK: - 时间间隔格式化
 private func formatInterval(_ interval: TimeInterval) -> String {
     let absInterval = abs(interval)
@@ -387,7 +538,6 @@ private func formatInterval(_ interval: TimeInterval) -> String {
 
 // MARK: - 耗时计算：第一条到妥投时间（只显示天数）
 private func calculateDurationToDeliver(raws: [MailTraceRaw]) -> String {
-    // 取第一条时间（同时考虑 operatingTime 和 acceptTime）
     var firstDate: Date? = nil
     for raw in raws {
         if let t = raw.operatingTime, let d = WaiwangTrackParsing.parseDate(t) {
@@ -401,7 +551,6 @@ private func calculateDurationToDeliver(raws: [MailTraceRaw]) -> String {
     }
     guard let first = firstDate else { return "-" }
 
-    // 妥投关键词
     let deliveredKeywords = [
         "为您提供送货上门",
         "您的快件已派送至",
@@ -414,27 +563,22 @@ private func calculateDurationToDeliver(raws: [MailTraceRaw]) -> String {
         "已按面单地址投送"
     ]
 
-    // 找第一条出现妥投关键词的轨迹的时间
     var deliveredDate: Date? = nil
     for raw in raws {
-        if let remark = raw.remark {
-            for keyword in deliveredKeywords {
-                if remark.contains(keyword) {
-                    if let t = raw.operatingTime, let d = WaiwangTrackParsing.parseDate(t) {
-                        deliveredDate = d
-                        break
-                    }
-                    if let t = raw.acceptTime, let d = WaiwangTrackParsing.parseDate(t) {
-                        deliveredDate = d
-                        break
-                    }
-                }
+        guard let remark = raw.remark else { continue }
+        for keyword in deliveredKeywords where remark.contains(keyword) {
+            if let t = raw.operatingTime, let d = WaiwangTrackParsing.parseDate(t) {
+                deliveredDate = d
+                break
             }
-            if deliveredDate != nil { break }
+            if let t = raw.acceptTime, let d = WaiwangTrackParsing.parseDate(t) {
+                deliveredDate = d
+                break
+            }
         }
+        if deliveredDate != nil { break }
     }
 
-    // 找最后一条轨迹的时间（如果妥投后还有新轨迹，就用最后一条时间）
     var lastDate: Date? = nil
     for raw in raws.reversed() {
         if let t = raw.operatingTime, let d = WaiwangTrackParsing.parseDate(t) {
@@ -447,24 +591,11 @@ private func calculateDurationToDeliver(raws: [MailTraceRaw]) -> String {
         }
     }
     guard let last = lastDate else { return "-" }
+    let endDate = deliveredDate.map { max($0, last) } ?? last
 
-    // 结束时间：如果有妥投时间，就取 max(妥投时间, 最后一条时间)
-    let endDate: Date
-    if let delivered = deliveredDate {
-        endDate = max(delivered, last)
-    } else {
-        endDate = last
-    }
-
-    // 计算天数：过了当天24点就算1天
     let calendar = Calendar.current
     let startOfDay1 = calendar.startOfDay(for: first)
     let startOfDay2 = calendar.startOfDay(for: endDate)
     let days = calendar.dateComponents([.day], from: startOfDay1, to: startOfDay2).day ?? 0
-
-    if days <= 0 {
-        return "1天"
-    } else {
-        return "\(days)天"
-    }
+    return days <= 0 ? "1天" : "\(days)天"
 }
