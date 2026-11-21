@@ -511,6 +511,8 @@ struct PaicarDispatchListView: View {
                 applies = rawApplies.map { PaicarApplyOrder.fromJson($0) }
                     .filter { $0.statusCode == "000" || $0.statusCode == "001" }
                     .sorted { $0.statusCode < $1.statusCode }
+                // 方案A：借这次全量申请单数据，顺手清理本地"一键申请"记录
+                pruneQuickIds(with: rawApplies)
                 let filteredDispatch = rawDispatch.map { PaicarDispatchOrder.fromJson($0) }
                     .filter { $0.statusCode == "003" || $0.statusCode == "004" }
                     .sorted { $0.statusCode < $1.statusCode }
@@ -901,6 +903,22 @@ struct PaicarDispatchListView: View {
             }
             load()
         }
+    }
+
+    /// 方案A：清理本地"一键申请"单号记录（UserDefaults paicar_quick_ids，只存单号，不写服务器）
+    /// 每次 load() 已经拉到本营业部全量申请单，借此只保留仍为 000（可编辑）/001（待派车）的单号，
+    /// 已进入待分配/已分配/已结单或服务器上已删除的一律移除。
+    /// 好处：本地记录不再跨天累积、一键撤回弹窗里的"其他不是待派车状态"计数更准确。
+    private func pruneQuickIds(with rawApplies: [[String: Any]]) {
+        let ids = PaicarApi.loadQuickIds()
+        guard !ids.isEmpty else { return }
+        var sts: [String: String] = [:]
+        for item in rawApplies {
+            let id = s(item, "id")
+            if !id.isEmpty { sts[id] = s(item, "statusCode") }
+        }
+        let keep = ids.filter { sts[$0] == "000" || sts[$0] == "001" }
+        if keep.count != ids.count { PaicarApi.saveQuickIds(keep) }
     }
 
     private func quickRecall() {
