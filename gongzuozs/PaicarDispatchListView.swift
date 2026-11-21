@@ -912,6 +912,8 @@ struct PaicarDispatchListView: View {
     private func pruneQuickIds(with rawApplies: [[String: Any]]) {
         let ids = PaicarApi.loadQuickIds()
         guard !ids.isEmpty else { return }
+        // 接口异常返回空列表时不动本地记录：否则会把一键申请记录整体清空，之后无法再一键撤回
+        guard !rawApplies.isEmpty else { return }
         var sts: [String: String] = [:]
         for item in rawApplies {
             let id = s(item, "id")
