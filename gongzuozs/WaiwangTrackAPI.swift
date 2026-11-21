@@ -47,12 +47,32 @@ enum WaiwangTrackAPI {
             return .error("非HTTP响应")
         }
         if !(200..<300).contains(http.statusCode) {
-            return .error("HTTP \(http.statusCode)")
+            return .error(describeHTTPStatus(http.statusCode))
         }
         if data.isEmpty {
             return .error("响应数据为空 (状态码: \(http.statusCode), Content-Length: \(http.allHeaderFields["Content-Length"] ?? "未知"))")
         }
         return parse(data: data)
+    }
+
+    /// HTTP 非 2xx 的中文说明：4xx 是请求/权限侧问题，5xx 是服务端/网关侧问题，分开说清楚
+    private static func describeHTTPStatus(_ code: Int) -> String {
+        switch code {
+        case 400: return "HTTP 400 请求参数错误"
+        case 401: return "HTTP 401 未授权或认证失败"
+        case 403: return "HTTP 403 无权限或请求被拒"
+        case 404: return "HTTP 404 接口地址不存在"
+        case 408: return "HTTP 408 请求超时"
+        case 429: return "HTTP 429 请求过多被限流"
+        case 500: return "HTTP 500 服务端错误"
+        case 502: return "HTTP 502 网关错误"
+        case 503: return "HTTP 503 服务暂时不可用"
+        case 504: return "HTTP 504 网关超时"
+        default:
+            if (400..<500).contains(code) { return "HTTP \(code) 请求被拒绝" }
+            if (500..<600).contains(code) { return "HTTP \(code) 服务端错误" }
+            return "HTTP \(code)"
+        }
     }
 
     // MARK: - 解析
@@ -82,7 +102,7 @@ enum WaiwangTrackAPI {
         }
 
         let preview = String(data: data.prefix(500), encoding: .utf8) ?? "(无法解码为UTF-8，数据长度: \(data.count)字节)"
-        return .error("Unexpected response: \(preview)")
+        return .error("解析失败（返回内容前500字：\(preview)）")
     }
 
     // MARK: - 错误描述
