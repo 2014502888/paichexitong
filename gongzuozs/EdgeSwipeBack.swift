@@ -192,3 +192,52 @@ extension View {
     }
 }
 
+// MARK: - 系统导航栏守卫
+// iOS 15 上 SwiftUI 的 .navigationBarHidden(true) 只是把导航栏透明化，
+// UINavigationBar 仍留在视图层级最上层，会吃掉顶部 44pt 的点击
+// （表现为：页面顶部自定义的返回/跳过按钮点不动，下方内容正常点击）。
+// 这里用空 VC 直接操作 navigationController：真正 hidden + 禁止交互。
+
+extension Notification.Name {
+    /// 相册/相机面板关闭后发送，让守卫重新执行一次导航栏隐藏
+    static let paicarRehideNavigationBar = Notification.Name("paicarRehideNavigationBar")
+}
+
+struct NavigationBarHiddenKeeper: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController { Keeper() }
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+
+    final class Keeper: UIViewController {
+        private var observer: NSObjectProtocol?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            apply()
+            if observer == nil {
+                observer = NotificationCenter.default.addObserver(
+                    forName: .paicarRehideNavigationBar, object: nil, queue: .main
+                ) { [weak self] _ in self?.apply() }
+            }
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            // 离开本页时把交互还回去，避免影响其他使用系统导航栏的页面
+            navigationController?.navigationBar.isUserInteractionEnabled = true
+        }
+
+        deinit {
+            if let o = observer { NotificationCenter.default.removeObserver(o) }
+        }
+
+        func apply() {
+            DispatchQueue.main.async { [weak self] in
+                guard let nav = self?.navigationController else { return }
+                nav.setNavigationBarHidden(true, animated: false)
+                // 透明但仍在层级里的 bar 会拦截触摸，显式关掉交互
+                nav.navigationBar.isUserInteractionEnabled = false
+            }
+        }
+    }
+}
+

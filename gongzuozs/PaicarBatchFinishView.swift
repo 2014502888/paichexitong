@@ -137,6 +137,7 @@ struct PaicarBatchFinishView: View {
                         .disabled(submitting)
                         .opacity(submitting ? 0.4 : 1)
                         .frame(height: 44)
+                        .contentShape(Rectangle())
                         .padding(.trailing, 12)
                     }
                 }
@@ -247,6 +248,8 @@ struct PaicarBatchFinishView: View {
             .background(pageBg)
         }
         .background(pageBg)
+        // 系统导航栏守卫：防止隐藏后仍留在层级里的透明导航栏吃掉顶部返回/跳过按钮的点击
+        .background(NavigationBarHiddenKeeper().frame(width: 1, height: 1).allowsHitTesting(false))
         .navigationBarHidden(true)
         .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
         .onAppear {
@@ -266,7 +269,10 @@ struct PaicarBatchFinishView: View {
                 }
             }
         )
-        .sheet(isPresented: $showPhotoPicker) {
+        .sheet(isPresented: $showPhotoPicker, onDismiss: {
+            // 面板关闭后重新压一次系统导航栏，避免顶部命中区域失效
+            NotificationCenter.default.post(name: .paicarRehideNavigationBar, object: nil)
+        }) {
             PhotoPicker(maxCount: maxImages - currentDrafts.count,
                         onClose: { showPhotoPicker = false }) { images in
                 for img in images {
@@ -278,7 +284,9 @@ struct PaicarBatchFinishView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $showCamera) {
+        .fullScreenCover(isPresented: $showCamera, onDismiss: {
+            NotificationCenter.default.post(name: .paicarRehideNavigationBar, object: nil)
+        }) {
             CameraCapture(onClose: { showCamera = false }) { image in
                 if drafts[current].count >= maxImages { return }
                 if let data = image.jpegData(compressionQuality: 0.85) {
@@ -550,6 +558,8 @@ struct PaicarBatchFinishView: View {
             }
             .foregroundColor(fg)
             .padding(.vertical, 6)
+            // 命中区钉死为整个 label 矩形，避免面板关闭后只剩图标区域可点
+            .contentShape(Rectangle())
         }
     }
 
