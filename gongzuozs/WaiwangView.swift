@@ -375,18 +375,20 @@ struct WaiwangView: View {
                     } label: {
                         Text("复制全部")
                             .font(.caption)
-                            .foregroundColor(.blue)
+                            .foregroundColor(engine.isRequerying ? Color.gray : Color.blue)
                     }
+                    .disabled(engine.isRequerying)
                 }
-                // 重复标签页也加复制全部按钮
+                // 重复标签页也加复制全部按钮（重查期间同样灰置，与失败页一致）
                 if selectedTab == .duplicate && !engine.duplicateResults.isEmpty {
                     Button {
                         copyAllDuplicateMailNums()
                     } label: {
                         Text("复制全部")
                             .font(.caption)
-                            .foregroundColor(.blue)
+                            .foregroundColor(engine.isRequerying ? Color.gray : Color.blue)
                     }
+                    .disabled(engine.isRequerying)
                 }
             }
             .padding(.horizontal)
@@ -399,8 +401,8 @@ struct WaiwangView: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal)
-            .disabled(engine.isRequerying)
-            .opacity(engine.isRequerying ? 0.5 : 1)
+            // 二次查询期间页签保持可点：随时能切去看成功/异常/重复页
+            // （输入框、删除、粘贴、历史、多选、导出仍在重查期间灰置不可点）
         }
         .padding(.bottom, 8)
     }
@@ -533,9 +535,11 @@ struct WaiwangView: View {
 
     // MARK: - 主按钮（查询 / 二次查询）状态
 
-    /// 主按钮是否处于「二次查询」模式：停在失败页 + 有可重查单号
+    /// 主按钮是否处于「二次查询」模式：停在失败页 + (重查进行中 或 有可重查单号)
+    /// 重查进行中也算，这样按钮文案始终是「二次查询」（只是变灰不可点），
+    /// 不会因为重查中切到别的页签再切回来时突然显示成「查询」
     private var inRequeryMode: Bool {
-        selectedTab == .failed && engine.canStartRequery
+        selectedTab == .failed && (engine.isRequerying || engine.canStartRequery)
     }
 
     /// 当前应显示的并发值：失败页调的是二次查询并发，其他页是首查并发
