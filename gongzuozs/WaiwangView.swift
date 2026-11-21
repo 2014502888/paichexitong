@@ -148,11 +148,13 @@ struct WaiwangView: View {
 
             // 🆕 提示/状态文字：移到输入框下方
             HStack(spacing: 8) {
-                // 二次查询模式（失败页）：提示条完全用重查口径
-                if selectedTab == .failed && !engine.results.isEmpty {
-                    if engine.isRequerying {
-                        Text("二次查询 \(engine.requeryCompleted)/\(engine.requeryTotal)（已排除 \(engine.requeryExcluded) 个无物流）")
-                    } else if engine.canStartRequery {
+                // 二次查询进行中：不管当前停在哪个页签，提示条都走重查口径，
+                // 避免切到成功页时显示"已查询 N 个"和进度条"二次查询 N/M"自相矛盾
+                if engine.isRequerying {
+                    Text("二次查询 \(engine.requeryCompleted)/\(engine.requeryTotal)（已排除 \(engine.requeryExcluded) 个无物流）")
+                } else if selectedTab == .failed && !engine.results.isEmpty {
+                    // 失败页且不在重查中：准备二次查询 / 已查完
+                    if engine.canStartRequery {
                         Text("\(requeryableCount) 个准备二次查询")
                         if engine.requeryExcluded > 0 {
                             Text("（已排除 \(engine.requeryExcluded) 个无物流）")
@@ -535,11 +537,11 @@ struct WaiwangView: View {
 
     // MARK: - 主按钮（查询 / 二次查询）状态
 
-    /// 主按钮是否处于「二次查询」模式：停在失败页 + (重查进行中 或 有可重查单号)
-    /// 重查进行中也算，这样按钮文案始终是「二次查询」（只是变灰不可点），
-    /// 不会因为重查中切到别的页签再切回来时突然显示成「查询」
+    /// 主按钮是否处于「二次查询」模式：停在失败页 + 有可重查单号
+    /// 注意：查询/重查进行中 canStartRequery 会短路为 false，
+    /// 所以按钮点击后统一显示灰色的「查询」，切换页签时文案也不会跳
     private var inRequeryMode: Bool {
-        selectedTab == .failed && (engine.isRequerying || engine.canStartRequery)
+        selectedTab == .failed && engine.canStartRequery
     }
 
     /// 当前应显示的并发值：失败页调的是二次查询并发，其他页是首查并发

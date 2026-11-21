@@ -41,9 +41,10 @@ final class WaiwangQueryEngine: ObservableObject {
     // 二次查询正在跑的单号列表，用于停止时给未回填的补"已取消"
     private var requeryNums: [String] = []
     private var requeryApplied: Set<String> = []
-    /// 重查回填用的索引表（mailNum -> results 下标），避免每条回填都全表 O(n) 查找：
-    /// 3 万条失败项重查时，全表查找会累积成 O(n²)
-    private var requeryIndexMap: [String: Int] = [:]
+    /// 重查回填用的索引表（mailNum -> results 里所有该单号的行下标）。
+    /// 一个单号可能同时存在失败行和重复行，所以要存数组、全部回填；
+    /// 用索引表避免每条回填都全表 O(n) 查找（3 万条会累积成 O(n²)）
+    private var requeryIndexMap: [String: [Int]] = [:]
     /// 首查已收到的条数，用于节流重建结果数组
     private var firstResultCount = 0
     private let ticker = Ticker()
@@ -165,6 +166,15 @@ final class WaiwangQueryEngine: ObservableObject {
         ticker.stop()
         isQuerying = false
 
+        // 先把「已经收到、但节流还没重建进 results」的结果补进来，
+        // 否则这些单号会被当成没查到、误标成"已取消"，丢掉刚拿到的真实结果
+        if !firstCollected.isEmpty {
+            let ordered = (0..<allNums.count).compactMap { firstCollected[$0] }
+            if !ordered.isEmpty {
+                results = Self.markDuplicates(ordered)
+            }
+        }
+
         // 给所有还没进 results 的单号补"已取消"（修手动停止时在途/排队单号直接消失、不归失败）
         let existing = Set(results.map(\.mailNum))
         let cancelled = allNums.filter { !existing.contains($0) }.map { num in
@@ -241,10 +251,13 @@ final class WaiwangQueryEngine: ObservableObject {
         requeryExcluded = results.filter { $0.status.isFailed && $0.error == "无物流信息" }.count
         requeryNums = nums
         requeryApplied = []
-        // 构建回填索引：每个单号只记第一个失败行，回填 O(1)
+        // 构建回填索引：把该单号的「失败行」和「重复行」都记下来，重查结果全部回填。
+        // 重复行的原型若是失败，重查后它也要跟着变成新结果（保持「重复」标记）
         requeryIndexMap = [:]
-        for (i, r) in results.enumerated() where r.status.isFailed && r.error != "无物流信息" {
-            if requeryIndexMap[r.mailNum] == nil { requeryIndexMap[r.mailNum] = i }
+        for (i, r) in results.enumerated() {
+            let isRequeryTarget = (r.status.isFailed && r.error != "无物流信息") || r.status == .duplicate
+            guard isRequeryTarget else { continue }
+            requeryIndexMap[r.mailNum, default: []].append(i)
         }
         isRequerying = true
         requeryTotal = nums.count
@@ -280,9 +293,10 @@ final class WaiwangQueryEngine: ObservableObject {
             requeryBackgroundTaskID = .invalid
         }
 
-        // 给还没回填的单号补"已取消"
+        // 给还没回填的单号补"已取消"（同单号的所有失败行都补，重复行保持原样）
         for num in requeryNums where !requeryApplied.contains(num) {
-            if let idx = requeryIndexMap[num], results[idx].status.isFailed {
+            guard let indices = requeryIndexMap[num] else { continue }
+            for idx in indices where results[idx].status.isFailed {
                 results[idx].status = .failed("已取消")
                 results[idx].error = "已取消"
             }
@@ -345,6 +359,7 @@ final class WaiwangQueryEngine: ObservableObject {
 
         await withTaskGroup(of: (Int, WaiwangMailResult).self) { group in
             for (index, num) in nums.enumerated() {
+                if Task.isCancelled { break }   // 已停止：不再给后面的单号排任务
                 group.addTask {
                     // 错峰：前 limit 条分别等 0 / 1 / 2 … 档，之后的统一按一档起，
                     // 避免 i × 300ms 无限累积（3 万条会等到天荒地老）
@@ -353,8 +368,18 @@ final class WaiwangQueryEngine: ObservableObject {
                         try? await Task.sleep(nanoseconds: UInt64(stagger * 1_000_000_000))
                     }
 
-                    await semaphore.wait()
+                    // 拿并发许可；任务被取消时这里会抛错（不再排队等，也不发请求）
+                    do {
+                        try await semaphore.wait()
+                    } catch {
+                        return (index, WaiwangMailResult(mailNum: num, status: .failed("已取消"), error: "已取消", traces: []))
+                    }
                     defer { semaphore.signal() }
+
+                    // 刚拿到许可又被取消：直接返回，不发请求
+                    if Task.isCancelled {
+                        return (index, WaiwangMailResult(mailNum: num, status: .failed("已取消"), error: "已取消", traces: []))
+                    }
 
                     return (index, await Self.queryOne(num, retryCount: retryCount))
                 }
@@ -381,8 +406,10 @@ final class WaiwangQueryEngine: ObservableObject {
         var tries = 0
         while tries < retryCount {
             if case .success = outcome { break }
+            if Task.isCancelled { break }   // 已停止：不再重试，避免后台继续打接口
             tries += 1
             try? await Task.sleep(nanoseconds: 500_000_000)
+            if Task.isCancelled { break }
             outcome = await WaiwangTrackAPI.fetch(num)
         }
 
@@ -455,36 +482,43 @@ final class WaiwangQueryEngine: ObservableObject {
         }
     }
 
-    /// 二次查询结果回填：只更新对应单号的失败行，成功的行一个字不动。
-    /// 走 requeryIndexMap 定位，O(1)，3 万条也不会 O(n²)。
+    /// 二次查询结果回填：该单号的所有失败行、重复行一起更新。
+    /// 重复行保留「重复」标记和行 id，只换内容；本来已经成功的行一个字不动。
     @MainActor
     private func applyRequeryResult(_ newResult: WaiwangMailResult) {
-        guard let idx = requeryIndexMap[newResult.mailNum], results[idx].status.isFailed else {
-            return
+        guard let indices = requeryIndexMap[newResult.mailNum], !indices.isEmpty else { return }
+        for idx in indices {
+            let old = results[idx]
+            guard old.status.isFailed || old.status == .duplicate else { continue }
+            var updated = newResult
+            updated.id = old.id   // 保留行 id，避免 SwiftUI 把它当新行闪动
+            if old.status == .duplicate {
+                updated.status = .duplicate
+                updated.isDuplicate = true
+            }
+            results[idx] = updated
         }
-        var updated = newResult
-        updated.id = results[idx].id   // 保留行 id，避免 SwiftUI 把它当新行闪动
-        results[idx] = updated
     }
 
-    /// 按输入顺序识别重复：第一个出现的保留原结果，后续重复的复制首条结果并标「重复」
+    /// 按输入顺序识别重复：第一个出现的保留原结果，后续重复的复制首条结果并标「重复」。
+    /// 用「单号 -> 首条下标」表定位，避免 out.first(where:) 在循环里 O(n²)（3 万条会明显卡顿）
     private static func markDuplicates(_ list: [WaiwangMailResult]) -> [WaiwangMailResult] {
-        var seen = Set<String>()
+        var seenIndex: [String: Int] = [:]
+        seenIndex.reserveCapacity(list.count)
         var out: [WaiwangMailResult] = []
+        out.reserveCapacity(list.count)
         for r in list {
-            if seen.contains(r.mailNum) {
-                if let first = out.first(where: { $0.mailNum == r.mailNum }) {
-                    var dup = first
-                    dup.mailNum = r.mailNum
-                    dup.status = .duplicate
-                    dup.isDuplicate = true
-                    dup.id = "\(r.mailNum)-d-\(out.count)"
-                    out.append(dup)
-                }
+            if let firstIdx = seenIndex[r.mailNum] {
+                var dup = out[firstIdx]
+                dup.mailNum = r.mailNum
+                dup.status = .duplicate
+                dup.isDuplicate = true
+                dup.id = "\(r.mailNum)-d-\(out.count)"
+                out.append(dup)
             } else {
                 var kept = r
                 kept.id = "\(r.mailNum)-\(out.count)"
-                seen.insert(r.mailNum)
+                seenIndex[r.mailNum] = out.count
                 out.append(kept)
             }
         }
@@ -513,25 +547,52 @@ private final class Ticker {
     }
 }
 
-// MARK: - 异步信号量（控制并发数，用 NSLock 保证线程安全）
+// MARK: - 异步信号量（控制并发数，用 NSLock 保证线程安全，支持任务取消）
 private final class AsyncSemaphore: @unchecked Sendable {
     private var count: Int
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [(id: UInt64, cont: CheckedContinuation<Void, Error>)] = []
+    private var nextID: UInt64 = 0
     private let lock = NSLock()
 
     init(value: Int) {
         self.count = value
     }
 
-    func wait() async {
-        await withCheckedContinuation { cont in
+    /// 取一个许可。任务被取消时抛 CancellationError，调用方据此直接返回、不发请求。
+    /// 关键：这样「点停止」后排着队的单号会立刻放弃，不会继续一条条打接口
+    func wait() async throws {
+        let id: UInt64 = {
             lock.lock()
-            if count > 0 {
-                count -= 1
+            defer { lock.unlock() }
+            nextID += 1
+            return nextID
+        }()
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                // 取消可能先于这里发生（onCancel 先跑、waiters 里还没有本 id），这里补一次检查
+                if Task.isCancelled {
+                    lock.unlock()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                if count > 0 {
+                    count -= 1
+                    lock.unlock()
+                    cont.resume()
+                } else {
+                    waiters.append((id, cont))
+                    lock.unlock()
+                }
+            }
+        } onCancel: {
+            lock.lock()
+            if let i = waiters.firstIndex(where: { $0.id == id }) {
+                let cont = waiters.remove(at: i).cont
                 lock.unlock()
-                cont.resume()
+                cont.resume(throwing: CancellationError())
             } else {
-                waiters.append(cont)
                 lock.unlock()
             }
         }
@@ -542,7 +603,7 @@ private final class AsyncSemaphore: @unchecked Sendable {
         if !waiters.isEmpty {
             let waiter = waiters.removeFirst()
             lock.unlock()
-            waiter.resume()
+            waiter.cont.resume()
         } else {
             count += 1
             lock.unlock()
