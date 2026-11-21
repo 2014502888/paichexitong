@@ -220,28 +220,32 @@ struct WaiwangView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
 
-            // 第二行：查询 + 停止（从上面的行下移一行，下面统计/结果随流式布局同步下移、不会遮挡）
+            // 第二行：查询 / 二次查询（大按钮随页签切换）+ 停止
+            // 在失败页且有可重查单号时，大按钮变「二次查询」；其他页或无可重查项时还是「查询」
             HStack(spacing: 12) {
-                // 查询按钮
                 Button {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    engine.start()
+                    if inRequeryMode {
+                        engine.startRequery()
+                    } else {
+                        engine.start()
+                    }
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
+                        Image(systemName: inRequeryMode ? "arrow.clockwise" : "magnifyingglass")
                             .imageScale(.small)
-                        Text("查询")
+                        Text(inRequeryMode ? "二次查询" : "查询")
                     }
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(engine.isQuerying || engine.isRequerying ? Color.gray.opacity(0.3) : (engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.gray : Color.blue))
-                    .foregroundColor(engine.isQuerying || engine.isRequerying ? .gray : .white)
+                    .background(buttonBackground)
+                    .foregroundColor(buttonForeground)
                     .cornerRadius(10)
                 }
-                .disabled(engine.isQuerying || engine.isRequerying || engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(buttonDisabled)
 
-                // 停止按钮（首查/二次查询中都显示；二次查询时停的是二次查询）
+                // 停止按钮（首查/二次查询中都显示）
                 if engine.isQuerying || engine.isRequerying {
                     Button {
                         if engine.isRequerying {
@@ -338,18 +342,8 @@ struct WaiwangView: View {
                             .foregroundColor(.blue)
                     }
                 }
-                // 复制全部按钮只在失败标签页显示
+                // 复制全部按钮只在失败标签页显示（二次查询已挪到大按钮，随页签切换）
                 if selectedTab == .failed && !engine.failedResults.isEmpty {
-                    // 二次查询：只查非"无物流信息"的失败项，并发4、错开300ms
-                    if engine.canStartRequery {
-                        Button {
-                            engine.startRequery()
-                        } label: {
-                            Text("二次查询")
-                                .font(.caption)
-                                .foregroundColor(.blue)
-                        }
-                    }
                     Button {
                         copyAllFailedMailNums()
                     } label: {
@@ -495,6 +489,30 @@ struct WaiwangView: View {
         let m = Int(seconds) / 60
         let s = Int(seconds) % 60
         return "\(m)分\(s)秒"
+    }
+
+    // MARK: - 主按钮（查询 / 二次查询）状态
+
+    /// 主按钮是否处于「二次查询」模式：停在失败页 + 有可重查单号
+    private var inRequeryMode: Bool {
+        selectedTab == .failed && engine.canStartRequery
+    }
+
+    private var buttonBackground: Color {
+        if engine.isQuerying || engine.isRequerying { return Color.gray.opacity(0.3) }
+        if inRequeryMode { return .orange }
+        return engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .gray : .blue
+    }
+
+    private var buttonForeground: Color {
+        if engine.isQuerying || engine.isRequerying { return .gray }
+        return .white
+    }
+
+    private var buttonDisabled: Bool {
+        if engine.isQuerying || engine.isRequerying { return true }
+        if inRequeryMode { return false }   // 二次查询不依赖输入框
+        return engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     // MARK: - 交互
