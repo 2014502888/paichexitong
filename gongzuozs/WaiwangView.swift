@@ -195,11 +195,15 @@ struct WaiwangView: View {
                 .opacity(inputLocked ? 0.35 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                // 🆕 并发数调节（查询/重查中锁定；失败页用 requeryConcurrency，其他页用 concurrency）
+                // 并发数调节（查询/重查中锁定；失败页调二次查询并发，其他页调首查并发）
                 HStack(spacing: 4) {
                     Button {
                         if activeConcurrency > 1 {
-                            if inRequeryMode { engine.requeryConcurrency -= 1 } else { engine.concurrency -= 1 }
+                            if selectedTab == .failed {
+                                engine.requeryConcurrency -= 1
+                            } else {
+                                engine.concurrency -= 1
+                            }
                         }
                     } label: {
                         Image(systemName: "minus.circle.fill")
@@ -215,7 +219,11 @@ struct WaiwangView: View {
 
                     Button {
                         if activeConcurrency < 20 {
-                            if inRequeryMode { engine.requeryConcurrency += 1 } else { engine.concurrency += 1 }
+                            if selectedTab == .failed {
+                                engine.requeryConcurrency += 1
+                            } else {
+                                engine.concurrency += 1
+                            }
                         }
                     } label: {
                         Image(systemName: "plus.circle.fill")
@@ -530,9 +538,9 @@ struct WaiwangView: View {
         selectedTab == .failed && engine.canStartRequery
     }
 
-    /// 当前应显示的并发值（失败页用 requeryConcurrency，其他页用 concurrency）
+    /// 当前应显示的并发值：失败页调的是二次查询并发，其他页是首查并发
     private var activeConcurrency: Int {
-        inRequeryMode ? engine.requeryConcurrency : engine.concurrency
+        selectedTab == .failed ? engine.requeryConcurrency : engine.concurrency
     }
 
     /// 当前是否锁定输入区（失败页只读，或任何查询/重查进行中）
@@ -542,18 +550,19 @@ struct WaiwangView: View {
 
     private var buttonBackground: Color {
         if engine.isQuerying || engine.isRequerying { return Color.gray.opacity(0.3) }
-        if inRequeryMode { return .orange }
+        if selectedTab == .failed { return engine.canStartRequery ? .orange : Color.gray.opacity(0.3) }
         return engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .gray : .blue
     }
 
     private var buttonForeground: Color {
         if engine.isQuerying || engine.isRequerying { return .gray }
+        if selectedTab == .failed && !engine.canStartRequery { return .gray }
         return .white
     }
 
     private var buttonDisabled: Bool {
         if engine.isQuerying || engine.isRequerying { return true }
-        if inRequeryMode { return !engine.canStartRequery }   // 全转成功后按钮灰掉
+        if selectedTab == .failed { return !engine.canStartRequery }   // 全转成功后灰掉不可点
         return engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 

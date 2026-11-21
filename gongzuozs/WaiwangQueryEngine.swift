@@ -112,8 +112,11 @@ final class WaiwangQueryEngine: ObservableObject {
         }
     }
 
+    /// 能否发起二次查询。先判状态再算单号：查询/重查期间直接 false，
+    /// 避免 body 每次刷新都去遍历几万条 results（性能）
     var canStartRequery: Bool {
-        !isQuerying && !isRequerying && !requeryableNums.isEmpty
+        guard !isQuerying, !isRequerying else { return false }
+        return results.contains { $0.status.isFailed && $0.error != "无物流信息" }
     }
 
     // MARK: - 首查
