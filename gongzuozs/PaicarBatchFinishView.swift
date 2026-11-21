@@ -267,7 +267,8 @@ struct PaicarBatchFinishView: View {
             }
         )
         .sheet(isPresented: $showPhotoPicker) {
-            PhotoPicker(maxCount: maxImages - currentDrafts.count) { images in
+            PhotoPicker(maxCount: maxImages - currentDrafts.count,
+                        onClose: { showPhotoPicker = false }) { images in
                 for img in images {
                     if drafts[current].count >= maxImages { break }
                     if let data = img.jpegData(compressionQuality: 0.85) {
@@ -278,7 +279,7 @@ struct PaicarBatchFinishView: View {
             }
         }
         .fullScreenCover(isPresented: $showCamera) {
-            CameraCapture { image in
+            CameraCapture(onClose: { showCamera = false }) { image in
                 if drafts[current].count >= maxImages { return }
                 if let data = image.jpegData(compressionQuality: 0.85) {
                     let fileName = "img_\(Int(Date().timeIntervalSince1970 * 1000))_\(drafts[current].count).jpg"

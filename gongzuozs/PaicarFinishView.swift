@@ -178,7 +178,8 @@ struct PaicarFinishView: View {
             }
         )
         .sheet(isPresented: $showPhotoPicker) {
-            PhotoPicker(maxCount: maxImages - draftImages.count) { images in
+            PhotoPicker(maxCount: maxImages - draftImages.count,
+                        onClose: { showPhotoPicker = false }) { images in
                 for img in images {
                     if draftImages.count >= maxImages { break }
                     if let data = img.jpegData(compressionQuality: 0.85) {
@@ -189,7 +190,7 @@ struct PaicarFinishView: View {
             }
         }
         .fullScreenCover(isPresented: $showCamera) {
-            CameraCapture { image in
+            CameraCapture(onClose: { showCamera = false }) { image in
                 if draftImages.count >= maxImages { return }
                 if let data = image.jpegData(compressionQuality: 0.85) {
                     let fileName = "img_\(Int(Date().timeIntervalSince1970 * 1000))_\(draftImages.count).jpg"
@@ -474,6 +475,12 @@ struct DraftImage {
 
 struct PhotoPicker: UIViewControllerRepresentable {
     let maxCount: Int
+    /// 选择完成/取消时立刻通知 SwiftUI 收起 sheet。
+    /// 不能只靠 UIKit 的 picker.dismiss：PHPicker 是跨进程的 remote view controller，
+    /// App 切到微信再回来、照片库刷新后，收起发生在系统那一侧，SwiftUI 收不到
+    /// presentationControllerDidDismiss，isPresented 会一直是 true，sheet 容器
+    /// （含那层透明、拦截触摸的 dimming view）留在最上层，导致整页按钮全点不动。
+    let onClose: () -> Void
     let onPick: ([UIImage]) -> Void
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
@@ -492,7 +499,9 @@ struct PhotoPicker: UIViewControllerRepresentable {
         let parent: PhotoPicker
         init(_ parent: PhotoPicker) { self.parent = parent }
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            picker.dismiss(animated: true)
+            // 先同步收起：由 SwiftUI 的 binding 负责关闭 sheet，不再用 picker.dismiss
+            // （跨进程 picker 的 dismiss 不会同步回 SwiftUI，会留下透明拦截层）
+            parent.onClose()
             var images: [UIImage] = []
             let group = DispatchGroup()
             for result in results {
@@ -512,6 +521,8 @@ struct PhotoPicker: UIViewControllerRepresentable {
 // MARK: - 相机拍照
 
 struct CameraCapture: UIViewControllerRepresentable {
+    /// 拍照完成/取消时立刻通知 SwiftUI 收起 fullScreenCover（理由同 PhotoPicker）
+    let onClose: () -> Void
     let onCapture: (UIImage) -> Void
 
     func makeUIViewController(context: Context) -> UIImagePickerController {
@@ -530,13 +541,13 @@ struct CameraCapture: UIViewControllerRepresentable {
         let parent: CameraCapture
         init(_ parent: CameraCapture) { self.parent = parent }
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            picker.dismiss(animated: true)
+            parent.onClose()
             if let img = info[.originalImage] as? UIImage {
                 parent.onCapture(img)
             }
         }
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            picker.dismiss(animated: true)
+            parent.onClose()
         }
     }
 }
