@@ -518,17 +518,9 @@ struct WaiwangView: View {
         return "\(m)分\(s)秒"
     }
 
-    /// 可重查数：失败页里非"无物流信息"的去重单号数
+    /// 可重查数：失败页里非"无物流信息"的去重单号数（与引擎同一口径）
     private var requeryableCount: Int {
-        var seen = Set<String>()
-        var n = 0
-        for r in engine.results where r.status.isFailed && r.error != "无物流信息" {
-            if !seen.contains(r.mailNum) {
-                seen.insert(r.mailNum)
-                n += 1
-            }
-        }
-        return n
+        engine.requeryableNums.count
     }
 
     // MARK: - 主按钮（查询 / 二次查询）状态

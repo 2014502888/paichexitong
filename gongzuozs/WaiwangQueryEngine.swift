@@ -11,16 +11,17 @@ final class WaiwangQueryEngine: ObservableObject {
     @Published var completed = 0
     @Published var elapsedSeconds: Double = 0
     @Published var successSort: SuccessSort = .traceCountAsc
-    // 🆕 并发查询数：可调 1~20，默认 8（实测服务器吞吐约4~5单/秒，8并发性价比最高）
+
+    // 首查并发：可调 1~20，默认 8（实测服务器吞吐约 4~5 单/秒，8 并发性价比最高）
     @Published var concurrency = 8
-    // 🆕 二次查询并发：独立值，默认 4（防限流），用户调过就记住
+    // 二次查询并发：独立值，默认 4（防限流），用户调过就记住
     @Published var requeryConcurrency = 4
 
-    // 🆕 二次查询状态
+    // 二次查询状态
     @Published var isRequerying = false
     @Published var requeryTotal = 0
     @Published var requeryCompleted = 0
-    @Published var requeryExcluded = 0   // 被排除的"无物流信息"条数
+    @Published var requeryExcluded = 0            // 被排除的"无物流信息"条数
     @Published var requeryElapsedSeconds: Double = 0   // 重查用时（失败页显示，不动首查用时）
 
     @Published private(set) var results: [WaiwangMailResult] = []
@@ -33,15 +34,16 @@ final class WaiwangQueryEngine: ObservableObject {
     // 不再更新 UI / 不再碰后台任务，彻底杜绝"停止后再查询时旧任务结果覆盖新任务"的竞态
     private var generation = 0
     private var requeryGeneration = 0
-    // 记录首查的全部单号，停止时用于给未收集到的单号补"已取消"
+    // 首查的全部单号，停止时用于给未收集到的单号补"已取消"
     private var allNums: [String] = []
+    // 首查按输入顺序的收集槽（index -> 结果），保证结果顺序与输入一致
+    private var firstCollected: [Int: WaiwangMailResult] = [:]
     // 二次查询正在跑的单号列表，用于停止时给未回填的补"已取消"
     private var requeryNums: [String] = []
     private var requeryApplied: Set<String> = []
-    // 首查实际用时冻结，二次查询不覆盖
-    private var firstBatchElapsed: Double = 0
     private let ticker = Ticker()
     private let requeryTicker = Ticker()
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var requeryBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     deinit {
@@ -51,13 +53,13 @@ final class WaiwangQueryEngine: ObservableObject {
         requeryTicker.stop()
         if backgroundTaskID != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTaskID)
-            backgroundTaskID = .invalid
         }
         if requeryBackgroundTaskID != .invalid {
             UIApplication.shared.endBackgroundTask(requeryBackgroundTaskID)
-            requeryBackgroundTaskID = .invalid
         }
     }
+
+    // MARK: - 结果分区
 
     var successResults: [WaiwangMailResult] {
         // 成功界面每个单号只保留一条（真正查询成功的），本批重复过的打上"重复"标记
@@ -71,12 +73,9 @@ final class WaiwangQueryEngine: ObservableObject {
             }
         }
         switch successSort {
-        case .original:
-            return list
-        case .traceCountAsc:
-            return list.sorted { $0.traces.count < $1.traces.count }
-        case .traceCountDesc:
-            return list.sorted { $0.traces.count > $1.traces.count }
+        case .original:      return list
+        case .traceCountAsc: return list.sorted { $0.traces.count < $1.traces.count }
+        case .traceCountDesc: return list.sorted { $0.traces.count > $1.traces.count }
         }
     }
 
@@ -85,7 +84,6 @@ final class WaiwangQueryEngine: ObservableObject {
     }
 
     var failedResults: [WaiwangMailResult] {
-        // 本批重复过的失败单号也打上重复标记（显示黄色胶囊）
         let dupNums = Set(results.filter { $0.status == .duplicate }.map(\.mailNum))
         guard !dupNums.isEmpty else { return results.filter { $0.status.isFailed } }
         return results.filter { $0.status.isFailed }.map { r in
@@ -104,17 +102,23 @@ final class WaiwangQueryEngine: ObservableObject {
     var failedCount: Int { failedResults.count }
     var duplicateCount: Int { duplicateResults.count }
 
-    /// 是否可以发起二次查询：非查询态 + 失败页里存在非"无物流信息"的单号
-    var canStartRequery: Bool {
-        !isQuerying && !isRequerying && results.contains {
-            $0.status.isFailed && $0.error != "无物流信息"
+    /// 可重查的单号：失败页里除"无物流信息"以外的（"已取消"要查，所以不排除）
+    var requeryableNums: [String] {
+        var seen = Set<String>()
+        return results.filter { $0.status.isFailed && $0.error != "无物流信息" }.compactMap { r in
+            guard !seen.contains(r.mailNum) else { return nil }
+            seen.insert(r.mailNum)
+            return r.mailNum
         }
     }
 
-    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    var canStartRequery: Bool {
+        !isQuerying && !isRequerying && !requeryableNums.isEmpty
+    }
+
+    // MARK: - 首查
 
     func start() {
-        // 防止重复点击
         guard !isQuerying, !isRequerying else { return }
 
         let nums = WaiwangTrackParsing.parseInput(inputText)
@@ -122,8 +126,8 @@ final class WaiwangQueryEngine: ObservableObject {
 
         let startDate = Date()
         allNums = nums
+        firstCollected = [:]
 
-        // 申请后台任务时间，让应用切到后台也能继续查询
         backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "KDAppQuery") {
             UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
             self.backgroundTaskID = .invalid
@@ -133,12 +137,12 @@ final class WaiwangQueryEngine: ObservableObject {
         completed = 0
         results = []
         isQuerying = true
-        firstBatchElapsed = 0
+        elapsedSeconds = 0
 
         generation += 1
         let gen = generation
         currentTask = Task { [weak self] in
-            await self?.run(nums: nums, start: startDate, generation: gen)
+            await self?.runFirstBatch(nums: nums, start: startDate, generation: gen)
         }
         ticker.start { [weak self] in
             self?.elapsedSeconds = Date().timeIntervalSince(startDate)
@@ -146,21 +150,16 @@ final class WaiwangQueryEngine: ObservableObject {
     }
 
     func cancel() {
-        generation += 1   // 使当前代任务立即失效：其 defer 与收集循环都不再更新状态
+        generation += 1   // 使当前代任务立即失效
         currentTask?.cancel()
         currentTask = nil
         ticker.stop()
         isQuerying = false
 
-        // 给所有还没进 results 的单号补"已取消"（修：手动停止时在途/排队的单号直接消失，不归失败）
+        // 给所有还没进 results 的单号补"已取消"（修手动停止时在途/排队单号直接消失、不归失败）
         let existing = Set(results.map(\.mailNum))
         let cancelled = allNums.filter { !existing.contains($0) }.map { num in
-            WaiwangMailResult(
-                mailNum: num,
-                status: .failed("已取消"),
-                error: "已取消",
-                traces: []
-            )
+            WaiwangMailResult(mailNum: num, status: .failed("已取消"), error: "已取消", traces: [])
         }
         if !cancelled.isEmpty {
             var combined = results + cancelled
@@ -175,19 +174,46 @@ final class WaiwangQueryEngine: ObservableObject {
         }
     }
 
+    @MainActor
+    private func runFirstBatch(nums: [String], start: Date, generation: Int) async {
+        defer {
+            if backgroundTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTaskID)
+                backgroundTaskID = .invalid
+            }
+            if !Task.isCancelled && generation == self.generation {
+                isQuerying = false
+                ticker.stop()
+                elapsedSeconds = Date().timeIntervalSince(start)
+                renderToken += 1
+            }
+        }
+
+        // 首查：并发 = concurrency，不额外错峰，失败重试 2 次
+        await execute(
+            nums: nums,
+            limit: concurrency,
+            staggerMs: 0,
+            retryCount: 2,
+            isStale: { generation != self.generation },
+            onProgress: { done in
+                self.completed = done
+            },
+            onResult: { index, result in
+                self.firstCollected[index] = result
+                let ordered = (0..<nums.count).compactMap { self.firstCollected[$0] }
+                self.results = Self.markDuplicates(ordered)
+            }
+        )
+    }
+
     // MARK: - 二次查询
 
     @MainActor
     func startRequery() {
         guard !isQuerying, !isRequerying else { return }
 
-        // 失败页里不是"无物流信息"的单号，同一单号只查一次
-        var seen = Set<String>()
-        let nums = results.filter { $0.status.isFailed && $0.error != "无物流信息" }.compactMap { r -> String? in
-            if seen.contains(r.mailNum) { return nil }
-            seen.insert(r.mailNum)
-            return r.mailNum
-        }
+        let nums = requeryableNums
         guard !nums.isEmpty else { return }
 
         requeryExcluded = results.filter { $0.status.isFailed && $0.error == "无物流信息" }.count
@@ -198,7 +224,6 @@ final class WaiwangQueryEngine: ObservableObject {
         requeryCompleted = 0
         requeryElapsedSeconds = 0
 
-        // 申请后台任务：切后台也能跑完
         requeryBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "KDAppRequery") {
             UIApplication.shared.endBackgroundTask(self.requeryBackgroundTaskID)
             self.requeryBackgroundTaskID = .invalid
@@ -212,7 +237,7 @@ final class WaiwangQueryEngine: ObservableObject {
         requeryGeneration += 1
         let gen = requeryGeneration
         requeryTask = Task { [weak self] in
-            await self?.runRequery(nums: nums, generation: gen, start: startDate)
+            await self?.runRequeryBatch(nums: nums, start: startDate, generation: gen)
         }
     }
 
@@ -239,158 +264,113 @@ final class WaiwangQueryEngine: ObservableObject {
     }
 
     @MainActor
-    private func run(nums: [String], start: Date, generation: Int) async {
+    private func runRequeryBatch(nums: [String], start: Date, generation: Int) async {
         defer {
-            if backgroundTaskID != .invalid {
-                UIApplication.shared.endBackgroundTask(backgroundTaskID)
-                backgroundTaskID = .invalid
+            if requeryBackgroundTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(requeryBackgroundTaskID)
+                requeryBackgroundTaskID = .invalid
             }
-            // 只有当前任务还在运行且仍是最新一代时才更新状态（防止旧任务覆盖新任务）
-            if !Task.isCancelled && generation == self.generation {
-                isQuerying = false
-                ticker.stop()
-                let elapsed = Date().timeIntervalSince(start)
-                elapsedSeconds = elapsed
-                firstBatchElapsed = elapsed   // 冻结首查用时，二次查询不覆盖
+            if generation == self.requeryGeneration {
+                isRequerying = false
+                requeryTask = nil
+                requeryTicker.stop()
+                requeryElapsedSeconds = Date().timeIntervalSince(start)
                 renderToken += 1
             }
         }
 
-        let semaphore = AsyncSemaphore(value: max(1, concurrency))
-        var collected: [Int: WaiwangMailResult] = [:]
-
-        await withTaskGroup(of: (index: Int, result: WaiwangMailResult).self) { group in
-            for (index, num) in nums.enumerated() {
-                if Task.isCancelled { break }
-
-                group.addTask {
-                    await semaphore.wait()
-                    defer { semaphore.signal() }
-
-                    if Task.isCancelled {
-                        return (index, WaiwangMailResult(
-                            mailNum: num,
-                            status: .failed("已取消"), error: "已取消",
-                            traces: []
-                        ))
-                    }
-
-                    // 先判断单号长度，必须正好13位
-                    if num.count != 13 {
-                        return (index, WaiwangMailResult(
-                            mailNum: num,
-                            status: .failed("非正确单号"), error: "非正确单号",
-                            traces: []
-                        ))
-                    }
-
-                    // 重试逻辑：失败自动重试2次
-                    var outcome: FetchResult = await WaiwangTrackAPI.fetch(num)
-                    var retryCount = 0
-                    while retryCount < 2 {
-                        if case .success = outcome { break }
-                        retryCount += 1
-                        try? await Task.sleep(nanoseconds: 500_000_000)
-                        outcome = await WaiwangTrackAPI.fetch(num)
-                    }
-
-                    var result = WaiwangMailResult(
-                        mailNum: num,
-                        status: .failed("Unknown error"),
-                        error: nil,
-                        traces: []
-                    )
-                    Self.applyOutcome(outcome, to: &result)
-                    return (index, result)
-                }
+        // 二次查询：并发 = requeryConcurrency（默认 4），每条错峰 300ms，失败只重试 1 次
+        await execute(
+            nums: nums,
+            limit: requeryConcurrency,
+            staggerMs: 300,
+            retryCount: 1,
+            isStale: { generation != self.requeryGeneration },
+            onProgress: { done in
+                self.requeryCompleted = done
+            },
+            onResult: { _, result in
+                self.requeryApplied.insert(result.mailNum)
+                Self.applyRequeryResult(result, into: &self.results)
             }
-
-            for await (index, result) in group {
-                guard generation == self.generation else { break }
-                collected[index] = result
-                completed = collected.count
-                let ordered = (0..<nums.count).compactMap { collected[$0] }
-                results = Self.markDuplicates(ordered)
-            }
-        }
+        )
     }
 
-    /// 二次查询执行体：非隔离（不跑在主线程），避免 300ms 错峰的串行 await 把主线程和结果收集一起卡住。
-    /// 错峰改到每个子任务内部自己做，for 循环能立刻把所有任务丢进 group，进度条马上开始动。
-    /// 所有 @Published 状态通过 MainActor.run 回写。
-    private nonisolated func runRequery(nums: [String], generation: Int, start: Date) async {
-        let limit = await MainActor.run { self.requeryConcurrency }
-        let sem = AsyncSemaphore(value: max(1, limit))
-        var collected = 0
+    // MARK: - 唯一执行引擎（首查与二次查询共用）
+    // 并发控制、错峰、单号校验、重试、错误分类、成功字段填充，全部只在这里写一次。
+    // 首查和重查的区别只有四个参数：要查的单号、并发数、错峰毫秒、重试次数，
+    // 以及结果落到哪里（首查追加、重查回填）。
 
-        await withTaskGroup(of: (String, WaiwangMailResult).self) { group in
-            for (i, num) in nums.enumerated() {
+    @MainActor
+    private func execute(
+        nums: [String],
+        limit: Int,
+        staggerMs: Int,
+        retryCount: Int,
+        isStale: () -> Bool,
+        onProgress: (Int) -> Void,
+        onResult: (Int, WaiwangMailResult) -> Void
+    ) async {
+        let semaphore = AsyncSemaphore(value: max(1, limit))
+        let staggerSeconds = Double(staggerMs) / 1000.0
+        let effectiveLimit = max(1, limit)
+        var done = 0
+
+        await withTaskGroup(of: (Int, WaiwangMailResult).self) { group in
+            for (index, num) in nums.enumerated() {
                 group.addTask {
-                    // 错峰：前 limit 条分别延迟 0 / 300 / 600 / 900ms，之后的统一按一档 300ms 起，
-                    // 避免 i×300ms 无限累积（100 条要等 30 秒）
-                    let stagger = Double(min(i, limit)) * 0.3
+                    // 错峰：前 limit 条分别等 0 / 1 / 2 … 档，之后的统一按一档起，
+                    // 避免 i × 300ms 无限累积（3 万条会等到天荒地老）
+                    let stagger = Double(min(index, effectiveLimit)) * staggerSeconds
                     if stagger > 0 {
                         try? await Task.sleep(nanoseconds: UInt64(stagger * 1_000_000_000))
                     }
 
-                    await sem.wait()
-                    defer { sem.signal() }
+                    await semaphore.wait()
+                    defer { semaphore.signal() }
 
-                    // 二次查询只重试 1 次（温和一点，别再被限流）
-                    var outcome: FetchResult = await WaiwangTrackAPI.fetch(num)
-                    if case .success = outcome {
-                    } else {
-                        try? await Task.sleep(nanoseconds: 500_000_000)
-                        outcome = await WaiwangTrackAPI.fetch(num)
-                    }
-
-                    var result = WaiwangMailResult(
-                        mailNum: num,
-                        status: .failed("Unknown error"),
-                        error: nil,
-                        traces: []
-                    )
-                    Self.applyOutcome(outcome, to: &result)
-                    return (num, result)
+                    return (index, await Self.queryOne(num, retryCount: retryCount))
                 }
             }
 
-            for await (num, result) in group {
-                let currentGen = await MainActor.run { self.requeryGeneration }
-                guard generation == currentGen else { break }
-                collected += 1
-                let done = collected
-                await MainActor.run {
-                    self.requeryCompleted = done
-                    self.requeryApplied.insert(num)
-                    Self.applyRequeryResult(result, into: &self.results)
-                }
+            for await (index, result) in group {
+                if isStale() { break }
+                done += 1
+                onProgress(done)
+                onResult(index, result)
             }
         }
+    }
 
-        // 收尾
-        await MainActor.run {
-            if generation == self.requeryGeneration {
-                self.isRequerying = false
-                self.requeryTask = nil
-                self.requeryTicker.stop()
-                self.requeryElapsedSeconds = Date().timeIntervalSince(start)
-                if self.requeryBackgroundTaskID != .invalid {
-                    UIApplication.shared.endBackgroundTask(self.requeryBackgroundTaskID)
-                    self.requeryBackgroundTaskID = .invalid
-                }
-                self.renderToken += 1
-            }
+    /// 单条查询：校验单号 → 请求 → 重试 → 分类 → 构造结果。
+    /// 非隔离，真正在后台执行器上跑，不占主线程。
+    private nonisolated static func queryOne(_ num: String, retryCount: Int) async -> WaiwangMailResult {
+        // 单号必须正好 13 位，否则直接判定失败
+        guard num.count == 13 else {
+            return WaiwangMailResult(mailNum: num, status: .failed("非正确单号"), error: "非正确单号", traces: [])
         }
+
+        var outcome: FetchResult = await WaiwangTrackAPI.fetch(num)
+        var tries = 0
+        while tries < retryCount {
+            if case .success = outcome { break }
+            tries += 1
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            outcome = await WaiwangTrackAPI.fetch(num)
+        }
+
+        var result = WaiwangMailResult(mailNum: num, status: .failed("Unknown error"), error: nil, traces: [])
+        applyOutcome(outcome, to: &result)
+        return result
     }
 
     // MARK: - 结果填充（首查/二次查询共用）
 
     /// 把一次 fetch 的结果落到 result 上（成功/无物流/错误三种分支）
-    private static func applyOutcome(_ outcome: FetchResult, to result: inout WaiwangMailResult) {
+    private nonisolated static func applyOutcome(_ outcome: FetchResult, to result: inout WaiwangMailResult) {
         switch outcome {
         case .success(let raws):
-            result.traces = raws.map(WaiwangTrackParsing.traceNode)
+            result.traces = raws.map { WaiwangTrackParsing.traceNode(from: $0) }
             result.status = .success
             result.isDuplicate = false
             fillSuccessFields(&result, raws: raws)
@@ -403,8 +383,8 @@ final class WaiwangQueryEngine: ObservableObject {
         }
     }
 
-    /// 成功时把导出字段全部填上（与首查同一套口径）
-    private static func fillSuccessFields(_ result: inout WaiwangMailResult, raws: [MailTraceRaw]) {
+    /// 成功时把导出字段全部填上（首查与重查同一套口径）
+    private nonisolated static func fillSuccessFields(_ result: inout WaiwangMailResult, raws: [MailTraceRaw]) {
         guard let first = raws.first, let last = raws.last else { return }
         result.lastTime = last.operatingTime ?? ""
         result.statusText = last.remark ?? ""
@@ -448,19 +428,18 @@ final class WaiwangQueryEngine: ObservableObject {
         }
     }
 
-    /// 二次查询结果回填：只更新对应单号的失败行，成功行一字不动
+    /// 二次查询结果回填：只更新对应单号的失败行，成功的行一个字不动
+    @MainActor
     private static func applyRequeryResult(_ newResult: WaiwangMailResult, into results: inout [WaiwangMailResult]) {
         guard let idx = results.firstIndex(where: { $0.mailNum == newResult.mailNum && $0.status.isFailed }) else {
             return
         }
         var updated = newResult
-        // 保留行 id，避免 SwiftUI 把它当新行导致闪动
-        updated.id = results[idx].id
+        updated.id = results[idx].id   // 保留行 id，避免 SwiftUI 把它当新行闪动
         results[idx] = updated
     }
 
-    // 按输入顺序识别重复：第一个出现的单号保留原结果，后续重复的单号
-    // 复制第一个的结果并标记 status = .duplicate / isDuplicate = true
+    /// 按输入顺序识别重复：第一个出现的保留原结果，后续重复的复制首条结果并标「重复」
     private static func markDuplicates(_ list: [WaiwangMailResult]) -> [WaiwangMailResult] {
         var seen = Set<String>()
         var out: [WaiwangMailResult] = []
@@ -507,7 +486,7 @@ private final class Ticker {
 }
 
 // MARK: - 异步信号量（控制并发数，用 NSLock 保证线程安全）
-private final class AsyncSemaphore {
+private final class AsyncSemaphore: @unchecked Sendable {
     private var count: Int
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private let lock = NSLock()
