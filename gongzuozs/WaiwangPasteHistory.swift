@@ -234,37 +234,34 @@ struct WaiwangPasteHistoryView: View {
     }
 
     /// 单条历史：整行点进详情，中间「复制」直接复制全文（不用进详情）。
-    /// 用 ZStack 把「复制」单独钉在行的水平中心（与导航栏「粘贴历史」标题同屏中心），
-    /// 时间贴左、N 条贴右（固定宽度容纳 99999），两边元素宽度不一样不会把复制按钮挤偏。
+    /// 「复制」用 overlay(alignment: .center) 钉在整行宽度正中心，
+    /// 和导航栏「粘贴历史」标题同一条竖中线；左右两边的元素宽度不一样也不影响。
     private func historyRow(_ item: PasteHistoryItem) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            ZStack(alignment: .leading) {
-                // 居中层：复制按钮始终在行宽正中心
-                HStack {
-                    Spacer()
-                    Button {
-                        UIPasteboard.general.string = item.content
-                        toastMsg = "已复制 \(item.count) 条单号"
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { toastMsg = nil }
-                    } label: {
-                        Text("复制")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.blue)
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                }
-                // 左右贴边层：时间在左、N 条在右，不参与复制按钮的居中计算
-                HStack(spacing: 8) {
-                    Text(item.timeText)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(fg)
-                    Spacer()
-                    Text("\(item.count) 条")
-                        .font(.system(size: 12))
+            HStack(spacing: 8) {
+                Text(item.timeText)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(fg)
+                Spacer(minLength: 0)
+                Text("\(item.count) 条")
+                    .font(.system(size: 12))
+                    .foregroundColor(.blue)
+                    .frame(width: 56, alignment: .trailing)
+            }
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .center) {
+                Button {
+                    UIPasteboard.general.string = item.content
+                    toastMsg = "已复制 \(item.count) 条单号"
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { toastMsg = nil }
+                } label: {
+                    Text("复制")
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.blue)
-                        .frame(width: 56, alignment: .trailing)
+                        .padding(.horizontal, 6)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
             Text(item.summary)
                 .font(.system(size: 12))
