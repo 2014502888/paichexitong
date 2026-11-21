@@ -79,14 +79,15 @@ struct WaiwangView: View {
                     .foregroundColor(.blue)
                 } else {
                     HStack(spacing: 16) {
-                        // 🆕 历史：占用原粘贴的位置（最左）；粘贴已下移到输入区「并发」同一行
+                        // 🆕 历史：重查进行中灰置
                         Button {
                             activeSheet = .history
                         } label: {
                             Text("历史")
                                 .font(.body)
-                                .foregroundColor(.blue)
+                                .foregroundColor(engine.isRequerying ? Color.gray : Color.blue)
                         }
+                        .disabled(engine.isRequerying)
                         // 🆕 仅成功标签页且有结果时显示多选按钮
                         if selectedTab == .success && !engine.successResults.isEmpty {
                             Button {
@@ -94,18 +95,18 @@ struct WaiwangView: View {
                             } label: {
                                 Image(systemName: "checkmark.circle")
                                     .font(.body)
-                                    .foregroundColor(.blue)
+                                    .foregroundColor(engine.isRequerying ? Color.gray : Color.blue)
                             }
+                            .disabled(engine.isRequerying)
                         }
                         Button {
                             exportXLSX()
                         } label: {
                             Image(systemName: "square.and.arrow.up")
                                 .font(.body)
-                                // 无结果时直接显示灰色（disabled 只拦点击，不会自动变灰）
-                                .foregroundColor(engine.results.isEmpty ? Color.gray : Color.blue)
+                                .foregroundColor((engine.results.isEmpty || engine.isRequerying) ? Color.gray : Color.blue)
                         }
-                        .disabled(engine.results.isEmpty)
+                        .disabled(engine.results.isEmpty || engine.isRequerying)
                     }
                 }
             }
@@ -134,7 +135,7 @@ struct WaiwangView: View {
                     .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
                 UndoDisabledTextView(
                     text: $engine.inputText,
-                    isEditable: !engine.isQuerying && !engine.isRequerying,
+                    isEditable: !inputLocked,
                     resetCaretToken: resetCaretToken,
                     onPaste: { str in
                         recordPaste(str)
@@ -147,10 +148,20 @@ struct WaiwangView: View {
 
             // 🆕 提示/状态文字：移到输入框下方
             HStack(spacing: 8) {
-                // 查询中：XX 个正在查询；查询后：已查询数量；二次查询中：二次查询 N/M（已排除 K）；输入中：实时有效单号数
-                if engine.isRequerying {
-                    Text("二次查询 \(engine.requeryCompleted)/\(engine.requeryTotal)（已排除 \(engine.requeryExcluded) 个无物流信息）")
+                // 二次查询模式（失败页）：提示条完全用重查口径
+                if selectedTab == .failed && !engine.results.isEmpty {
+                    if engine.isRequerying {
+                        Text("二次查询 \(engine.requeryCompleted)/\(engine.requeryTotal)（已排除 \(engine.requeryExcluded) 个无物流）")
+                    } else if engine.canStartRequery {
+                        Text("\(requeryableCount) 个准备二次查询")
+                        if engine.requeryExcluded > 0 {
+                            Text("（已排除 \(engine.requeryExcluded) 个无物流）")
+                        }
+                    } else {
+                        Text("已二次查询 \(engine.requeryTotal) 个 用时 \(formattedRequeryElapsed)")
+                    }
                 } else if engine.total > 0 {
+                    // 首查后（成功/异常/重复页）：保持原口径
                     if engine.isQuerying {
                         Text("\(engine.total) 个正在查询")
                     } else {
@@ -180,14 +191,16 @@ struct WaiwangView: View {
                         .font(.body)
                         .foregroundColor(.blue)
                 }
-                .disabled(engine.inputText.isEmpty)
-                .opacity(engine.inputText.isEmpty ? 0.35 : 1)
+                .disabled(inputLocked)
+                .opacity(inputLocked ? 0.35 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                // 🆕 并发数调节（查询中锁定，1~20，默认 8）
+                // 🆕 并发数调节（查询/重查中锁定；失败页用 requeryConcurrency，其他页用 concurrency）
                 HStack(spacing: 4) {
                     Button {
-                        if engine.concurrency > 1 { engine.concurrency -= 1 }
+                        if activeConcurrency > 1 {
+                            if inRequeryMode { engine.requeryConcurrency -= 1 } else { engine.concurrency -= 1 }
+                        }
                     } label: {
                         Image(systemName: "minus.circle.fill")
                             .font(.title3)
@@ -195,13 +208,15 @@ struct WaiwangView: View {
                     }
                     .disabled(engine.isQuerying || engine.isRequerying)
 
-                    Text("\(engine.concurrency)并发")
+                    Text("\(activeConcurrency)并发")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .frame(minWidth: 44)
 
                     Button {
-                        if engine.concurrency < 20 { engine.concurrency += 1 }
+                        if activeConcurrency < 20 {
+                            if inRequeryMode { engine.requeryConcurrency += 1 } else { engine.concurrency += 1 }
+                        }
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.title3)
@@ -217,6 +232,8 @@ struct WaiwangView: View {
                         .font(.body)
                         .foregroundColor(.blue)
                 }
+                .disabled(inputLocked)
+                .opacity(inputLocked ? 0.35 : 1)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
 
@@ -373,6 +390,8 @@ struct WaiwangView: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal)
+            .disabled(engine.isRequerying)
+            .opacity(engine.isRequerying ? 0.5 : 1)
         }
         .padding(.bottom, 8)
     }
@@ -491,11 +510,41 @@ struct WaiwangView: View {
         return "\(m)分\(s)秒"
     }
 
+    private var formattedRequeryElapsed: String {
+        let seconds = engine.requeryElapsedSeconds
+        let m = Int(seconds) / 60
+        let s = Int(seconds) % 60
+        return "\(m)分\(s)秒"
+    }
+
+    /// 可重查数：失败页里非"无物流信息"的去重单号数
+    private var requeryableCount: Int {
+        var seen = Set<String>()
+        var n = 0
+        for r in engine.results where r.status.isFailed && r.error != "无物流信息" {
+            if !seen.contains(r.mailNum) {
+                seen.insert(r.mailNum)
+                n += 1
+            }
+        }
+        return n
+    }
+
     // MARK: - 主按钮（查询 / 二次查询）状态
 
     /// 主按钮是否处于「二次查询」模式：停在失败页 + 有可重查单号
     private var inRequeryMode: Bool {
         selectedTab == .failed && engine.canStartRequery
+    }
+
+    /// 当前应显示的并发值（失败页用 requeryConcurrency，其他页用 concurrency）
+    private var activeConcurrency: Int {
+        inRequeryMode ? engine.requeryConcurrency : engine.concurrency
+    }
+
+    /// 当前是否锁定输入区（失败页只读，或任何查询/重查进行中）
+    private var inputLocked: Bool {
+        engine.isQuerying || engine.isRequerying || selectedTab == .failed
     }
 
     private var buttonBackground: Color {
@@ -511,7 +560,7 @@ struct WaiwangView: View {
 
     private var buttonDisabled: Bool {
         if engine.isQuerying || engine.isRequerying { return true }
-        if inRequeryMode { return false }   // 二次查询不依赖输入框
+        if inRequeryMode { return !engine.canStartRequery }   // 全转成功后按钮灰掉
         return engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 

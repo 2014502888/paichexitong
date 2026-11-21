@@ -13,12 +13,15 @@ final class WaiwangQueryEngine: ObservableObject {
     @Published var successSort: SuccessSort = .traceCountAsc
     // 🆕 并发查询数：可调 1~20，默认 8（实测服务器吞吐约4~5单/秒，8并发性价比最高）
     @Published var concurrency = 8
+    // 🆕 二次查询并发：独立值，默认 4（防限流），用户调过就记住
+    @Published var requeryConcurrency = 4
 
     // 🆕 二次查询状态
     @Published var isRequerying = false
     @Published var requeryTotal = 0
     @Published var requeryCompleted = 0
     @Published var requeryExcluded = 0   // 被排除的"无物流信息"条数
+    @Published var requeryElapsedSeconds: Double = 0   // 重查用时（失败页显示，不动首查用时）
 
     @Published private(set) var results: [WaiwangMailResult] = []
     // 查询完成时递增，强制结果列表整体重建一次（保证首帧渲染就是最新数据）
@@ -38,14 +41,21 @@ final class WaiwangQueryEngine: ObservableObject {
     // 首查实际用时冻结，二次查询不覆盖
     private var firstBatchElapsed: Double = 0
     private let ticker = Ticker()
+    private let requeryTicker = Ticker()
+    private var requeryBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     deinit {
         currentTask?.cancel()
         requeryTask?.cancel()
         ticker.stop()
+        requeryTicker.stop()
         if backgroundTaskID != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTaskID)
             backgroundTaskID = .invalid
+        }
+        if requeryBackgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(requeryBackgroundTaskID)
+            requeryBackgroundTaskID = .invalid
         }
     }
 
@@ -185,11 +195,23 @@ final class WaiwangQueryEngine: ObservableObject {
         isRequerying = true
         requeryTotal = nums.count
         requeryCompleted = 0
+        requeryElapsedSeconds = 0
+
+        // 申请后台任务：切后台也能跑完
+        requeryBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "KDAppRequery") {
+            UIApplication.shared.endBackgroundTask(self.requeryBackgroundTaskID)
+            self.requeryBackgroundTaskID = .invalid
+        }
+
+        let startDate = Date()
+        requeryTicker.start { [weak self] in
+            self?.requeryElapsedSeconds = Date().timeIntervalSince(startDate)
+        }
 
         requeryGeneration += 1
         let gen = requeryGeneration
         requeryTask = Task { [weak self] in
-            await self?.runRequery(nums: nums, generation: gen)
+            await self?.runRequery(nums: nums, generation: gen, start: startDate)
         }
     }
 
@@ -198,6 +220,11 @@ final class WaiwangQueryEngine: ObservableObject {
         requeryTask?.cancel()
         requeryTask = nil
         isRequerying = false
+        requeryTicker.stop()
+        if requeryBackgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(requeryBackgroundTaskID)
+            requeryBackgroundTaskID = .invalid
+        }
 
         // 给还没回填的单号补"已取消"
         for num in requeryNums where !requeryApplied.contains(num) {
@@ -287,9 +314,9 @@ final class WaiwangQueryEngine: ObservableObject {
     }
 
     @MainActor
-    private func runRequery(nums: [String], generation: Int) async {
-        // 二次查询：并发 4，每条错开 300ms 起步（防限流）
-        let semaphore = AsyncSemaphore(value: 4)
+    private func runRequery(nums: [String], generation: Int, start: Date) async {
+        // 二次查询：并发用 requeryConcurrency（默认 4，可手动调），每条错开 300ms 起步（防限流）
+        let semaphore = AsyncSemaphore(value: max(1, requeryConcurrency))
         var collected: Int = 0
 
         await withTaskGroup(of: (String, WaiwangMailResult).self) { group in
@@ -345,8 +372,13 @@ final class WaiwangQueryEngine: ObservableObject {
         if generation == requeryGeneration {
             isRequerying = false
             requeryTask = nil
+            requeryTicker.stop()
+            requeryElapsedSeconds = Date().timeIntervalSince(start)
+            if requeryBackgroundTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(requeryBackgroundTaskID)
+                requeryBackgroundTaskID = .invalid
+            }
             renderToken += 1
-            // 耗时保持 firstBatchElapsed，不动 elapsedSeconds
         }
     }
 
