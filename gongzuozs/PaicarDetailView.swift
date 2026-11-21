@@ -204,12 +204,12 @@ struct PaicarDetailView: View {
             if let a = o.applyList.first(where: { !$0.routeName.isEmpty }) {
                 infoTile("邮路", PaicarStyle.routeLine(a.routeName, a.routeShortName))
             }
-            infoTile("车辆规格", o.specs)
+            infoTile("车辆规格·装载件数", applyLoadingText(o))
             infoTile("派车单", o.orderNumber)
             infoTile("司机", "\(o.driverName) \(o.driverPhone)")
             infoTile("到达时间", o.receiveTime)
             if !o.leaveTime.isEmpty { infoTile("发车时间", o.leaveTime) }
-            if !o.loadingNum.isEmpty { infoTile("装载件数", "\(o.loadingNum) 件") }
+            if !o.loadingNum.isEmpty { infoTile("实际装载件数", "\(o.loadingNum) 件") }
             if PaicarStyle.volRate(o) > 0 { infoTile("容积利用率", "\(PaicarStyle.volRate(o))%") }
             if !o.finishDesc.isEmpty { infoTile("结单备注", o.finishDesc) }
         }
@@ -227,6 +227,14 @@ struct PaicarDetailView: View {
             Text(value.isEmpty ? "-" : value)
                 .font(.system(size: 14)).foregroundColor(fg)
         }
+    }
+
+    /// 车辆规格 + 申请件数：一辆车可能拼多张申请单，件数取各申请单 number 之和；
+    /// 结单后另有一行「实际装载件数」显示 loadingNum（结单时填的），两者互不覆盖。
+    private func applyLoadingText(_ o: PaicarDispatchOrder) -> String {
+        let total = o.applyList.reduce(0) { $0 + (Int($1.number) ?? 0) }
+        guard total > 0 else { return o.specs }
+        return o.specs.isEmpty ? "\(total)件" : "\(o.specs)·\(total)件"
     }
 
     // MARK: 照片网格
