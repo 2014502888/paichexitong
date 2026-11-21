@@ -934,12 +934,10 @@ struct PaicarDispatchListView: View {
                     toastMsg = "没有可撤回的待派车申请单（未进入待派车的申请单可在申请单详情处理）"
                     return
                 }
-                var extra: [String] = []
-                if !kept.isEmpty { extra.append("\(kept.count) 张未进入待派车状态暂不处理") }
-                if !stale.isEmpty { extra.append("\(stale.count) 张已进入派车/结单流程将自动移出") }
-                let msg = extra.isEmpty
-                    ? "将删除 \(recallable.count) 张待派车申请单，确定？"
-                    : "将删除 \(recallable.count) 张待派车申请单，\(extra.joined(separator: "，"))，确定？"
+                let others = kept.count + stale.count
+                let msg = others > 0
+                    ? "将删除 \(recallable.count) 张待派车申请单，其他不是待派车状态不支持删除，确定？"
+                    : "将删除 \(recallable.count) 张待派车申请单，确定？"
                 let alert = UIAlertController(title: "确认一键撤回？", message: msg, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "取消", style: .cancel))
                 alert.addAction(UIAlertAction(title: "确认撤回", style: .destructive) { _ in
