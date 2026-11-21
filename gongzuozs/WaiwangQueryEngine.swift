@@ -41,6 +41,11 @@ final class WaiwangQueryEngine: ObservableObject {
     // 二次查询正在跑的单号列表，用于停止时给未回填的补"已取消"
     private var requeryNums: [String] = []
     private var requeryApplied: Set<String> = []
+    /// 重查回填用的索引表（mailNum -> results 下标），避免每条回填都全表 O(n) 查找：
+    /// 3 万条失败项重查时，全表查找会累积成 O(n²)
+    private var requeryIndexMap: [String: Int] = [:]
+    /// 首查已收到的条数，用于节流重建结果数组
+    private var firstResultCount = 0
     private let ticker = Ticker()
     private let requeryTicker = Ticker()
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
@@ -130,6 +135,7 @@ final class WaiwangQueryEngine: ObservableObject {
         let startDate = Date()
         allNums = nums
         firstCollected = [:]
+        firstResultCount = 0
 
         backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "KDAppQuery") {
             UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
@@ -179,12 +185,16 @@ final class WaiwangQueryEngine: ObservableObject {
 
     @MainActor
     private func runFirstBatch(nums: [String], start: Date, generation: Int) async {
+        // 节流重建：3 万条时每条都全量重建结果是 O(n²)，按完成比例分档刷新（最多约 100 次）
+        let step = max(1, min(500, nums.count / 100))
+
         defer {
             if backgroundTaskID != .invalid {
                 UIApplication.shared.endBackgroundTask(backgroundTaskID)
                 backgroundTaskID = .invalid
             }
             if !Task.isCancelled && generation == self.generation {
+                rebuildFirstResults(total: nums.count)   // 收尾补一次，确保结果完整
                 isQuerying = false
                 ticker.stop()
                 elapsedSeconds = Date().timeIntervalSince(start)
@@ -204,10 +214,19 @@ final class WaiwangQueryEngine: ObservableObject {
             },
             onResult: { index, result in
                 self.firstCollected[index] = result
-                let ordered = (0..<nums.count).compactMap { self.firstCollected[$0] }
-                self.results = Self.markDuplicates(ordered)
+                self.firstResultCount += 1
+                if self.firstResultCount % step == 0 {
+                    self.rebuildFirstResults(total: nums.count)
+                }
             }
         )
+    }
+
+    /// 把首查的收集槽按输入顺序拼成结果数组（含重复标记）
+    @MainActor
+    private func rebuildFirstResults(total: Int) {
+        let ordered = (0..<total).compactMap { firstCollected[$0] }
+        results = Self.markDuplicates(ordered)
     }
 
     // MARK: - 二次查询
@@ -222,6 +241,11 @@ final class WaiwangQueryEngine: ObservableObject {
         requeryExcluded = results.filter { $0.status.isFailed && $0.error == "无物流信息" }.count
         requeryNums = nums
         requeryApplied = []
+        // 构建回填索引：每个单号只记第一个失败行，回填 O(1)
+        requeryIndexMap = [:]
+        for (i, r) in results.enumerated() where r.status.isFailed && r.error != "无物流信息" {
+            if requeryIndexMap[r.mailNum] == nil { requeryIndexMap[r.mailNum] = i }
+        }
         isRequerying = true
         requeryTotal = nums.count
         requeryCompleted = 0
@@ -258,7 +282,7 @@ final class WaiwangQueryEngine: ObservableObject {
 
         // 给还没回填的单号补"已取消"
         for num in requeryNums where !requeryApplied.contains(num) {
-            if let idx = results.firstIndex(where: { $0.mailNum == num && $0.status.isFailed }) {
+            if let idx = requeryIndexMap[num], results[idx].status.isFailed {
                 results[idx].status = .failed("已取消")
                 results[idx].error = "已取消"
             }
@@ -294,7 +318,7 @@ final class WaiwangQueryEngine: ObservableObject {
             },
             onResult: { _, result in
                 self.requeryApplied.insert(result.mailNum)
-                Self.applyRequeryResult(result, into: &self.results)
+                self.applyRequeryResult(result)
             }
         )
     }
@@ -431,10 +455,11 @@ final class WaiwangQueryEngine: ObservableObject {
         }
     }
 
-    /// 二次查询结果回填：只更新对应单号的失败行，成功的行一个字不动
+    /// 二次查询结果回填：只更新对应单号的失败行，成功的行一个字不动。
+    /// 走 requeryIndexMap 定位，O(1)，3 万条也不会 O(n²)。
     @MainActor
-    private static func applyRequeryResult(_ newResult: WaiwangMailResult, into results: inout [WaiwangMailResult]) {
-        guard let idx = results.firstIndex(where: { $0.mailNum == newResult.mailNum && $0.status.isFailed }) else {
+    private func applyRequeryResult(_ newResult: WaiwangMailResult) {
+        guard let idx = requeryIndexMap[newResult.mailNum], results[idx].status.isFailed else {
             return
         }
         var updated = newResult
