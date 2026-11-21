@@ -484,9 +484,13 @@ final class WaiwangQueryEngine: ObservableObject {
 
     /// 二次查询结果回填：该单号的所有失败行、重复行一起更新。
     /// 重复行保留「重复」标记和行 id，只换内容；本来已经成功的行一个字不动。
+    /// 如果这次查回来是「无物流信息」，把排除计数 +1，让提示条实时跟着变
     @MainActor
     private func applyRequeryResult(_ newResult: WaiwangMailResult) {
         guard let indices = requeryIndexMap[newResult.mailNum], !indices.isEmpty else { return }
+        if newResult.error == "无物流信息" {
+            requeryExcluded += 1
+        }
         for idx in indices {
             let old = results[idx]
             guard old.status.isFailed || old.status == .duplicate else { continue }
