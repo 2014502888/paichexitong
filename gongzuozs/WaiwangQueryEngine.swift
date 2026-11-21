@@ -177,6 +177,7 @@ final class WaiwangQueryEngine: ObservableObject {
 
     // MARK: - 二次查询
 
+    @MainActor
     func startRequery() {
         guard !isQuerying, !isRequerying else { return }
 
@@ -215,6 +216,7 @@ final class WaiwangQueryEngine: ObservableObject {
         }
     }
 
+    @MainActor
     func cancelRequery() {
         requeryGeneration += 1
         requeryTask?.cancel()

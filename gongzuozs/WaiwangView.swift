@@ -242,6 +242,7 @@ struct WaiwangView: View {
             HStack(spacing: 12) {
                 Button {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     if inRequeryMode {
                         engine.startRequery()
                     } else {
