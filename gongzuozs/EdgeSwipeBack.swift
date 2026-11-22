@@ -5,32 +5,6 @@ import UIKit
 // 左缘右滑跟手pop：由 FullScreenBack 统一驱动系统原生转场（见下方）
 // 右缘左滑返回：由 InteractiveSwipeBackModifier 实现（屏幕右边沿45px内、左滑>60pt触发）
 enum EdgeSwipeBack {
-    /// 禁用系统左缘 pop 手势：带导航栏页面（内网/外网）的系统返回手势会吞掉左边缘触摸
-    /// 但又不触发（navigationBarBackButtonHidden 下），导致页面自己的手势也收不到。
-    static func disableSystemPop() {
-        DispatchQueue.main.async {
-            guard let window = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene }).first?.windows.first else { return }
-            findNav(window.rootViewController)?.interactivePopGestureRecognizer?.isEnabled = false
-        }
-    }
-
-    /// 截取导航栈「上一页」的全屏快照（交互式返回时左边露出的内容）。
-    /// 当前页是 NavigationLink push 的，栈倒数第二个 VC 就是返回目标页。
-    static func snapshotOfPreviousPage() -> UIImage? {
-        guard let window = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first?.windows.first,
-            let nav = findNav(window.rootViewController) else { return nil }
-        let vcs = nav.viewControllers
-        guard vcs.count >= 2, let prev = vcs[vcs.count - 2].view else { return nil }
-        let size = prev.bounds.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { _ in
-            prev.drawHierarchy(in: prev.bounds, afterScreenUpdates: false)
-        }
-    }
-
     static func findNav(_ vc: UIViewController?) -> UINavigationController? {
         if let n = vc as? UINavigationController { return n }
         if let tab = vc as? UITabBarController {
@@ -76,76 +50,67 @@ struct InteractiveSwipeBackModifier: ViewModifier {
     }
 }
 
-// MARK: - 全屏边缘返回（驱动系统原生转场，效果与系统一致：跟手、露真上一页、过半才返回）
+// MARK: - 全屏返回（自建全屏 pan 驱动系统原生 pop 转场）
+// 卡死根因（已修）：旧代码装了这个全屏手势之后，又在 WaiwangView / NeiwangView 里调
+// disableSystemPop() 把系统 interactivePopGestureRecognizer 禁用。
+// 系统转场对象 _UINavigationInteractiveTransition 的状态机依赖「pop 手势可用」这个前提，
+// 被禁用后再由我们手动调 handleNavigationTransition: 驱动，转场只 began 不收尾：
+// 导航栏旧 item 已淡出、新 item 未淡入（看起来一片空白），页面被转场层盖住点不动，
+// 切后台也不会自动恢复。现在不再禁用系统手势（隐藏返回按钮的页面系统手势默认就拒绝，
+// 不会和我们抢），转场状态由我们自己的 pan 手势 began→ended/cancelled 完整闭合。
 
 final class FullScreenPanGesture: UIPanGestureRecognizer {}
 
-// 返回手势过半时的轻震动（与参考 dylib 一致，弱=light）
+// 返回手势过半时的震动 + pop 回根通知（作为自建手势的第二个 target，不影响系统转场驱动）
 final class FBSHaptic: NSObject {
     static let shared = FBSHaptic()
     private var generator: UIImpactFeedbackGenerator?
+
     @objc func track(_ g: UIPanGestureRecognizer) {
-        let w = UIScreen.main.bounds.width
         switch g.state {
         case .began:
             generator = UIImpactFeedbackGenerator(style: .heavy)
             generator?.prepare()
-        case .changed:
-            // 只记录拖过多少，不在 changed 时震
-            break
         case .ended:
-            // 手指离开屏幕时，判断是否真的会返回：位移过半 或 快速右滑
+            let w = UIScreen.main.bounds.width
             let tx = g.translation(in: g.view).x
             let vx = g.velocity(in: g.view).x
             if tx > w * 0.35 || vx > 300 {
                 generator?.impactOccurred(intensity: 1.0)
-                // 手势确认 pop：UIKit 层 pop 不会反向写回 SwiftUI 受控 NavigationLink(isActive:) 的状态
-                //（派车模块 isActive 绑定），发通知让主页面同步状态 → 重新 appear → 烟花正常触发。
-                // 注意：只在本次 pop 后导航栈只剩根（=pop 回主界面）时才通知；模块内 pop 一层
-                //（详情→列表）不发，否则主界面收到通知把 showPaicar 置 false，派车模块被整个退掉
-                //（表现为"返回一下就连跳两级回选择系统"）。
-                var nav: UINavigationController? = nil
-                var r: UIResponder? = g.view?.next
-                while let cur = r {
-                    if let n = cur as? UINavigationController { nav = n; break }
-                    if let vc = cur as? UIViewController, let n = vc.navigationController { nav = n; break }
-                    r = cur.next
-                }
-                if let nav = nav {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        // 转场结束后栈只剩根视图 = 已返回主界面
-                        if nav.viewControllers.count <= 1 {
-                            NotificationCenter.default.post(name: .navigationPopDetected, object: nil)
-                        }
-                    }
-                }
             }
+            // 通知不看位移：转场被取消时栈深不变（不会误发），
+            // 只有真的 pop 到根才会让栈深变成 1，比按位移估阈值可靠
+            notifyIfBackToRoot(g)
             generator = nil
         case .cancelled, .failed:
             generator = nil
         default: break
         }
     }
+
+    private func notifyIfBackToRoot(_ g: UIPanGestureRecognizer) {
+        guard let nav = FullScreenBack.nav(of: g.view) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            if nav.viewControllers.count <= 1 {
+                NotificationCenter.default.post(name: .navigationPopDetected, object: nil)
+            }
+        }
+    }
 }
 
 final class FullScreenBackDelegate: NSObject, UIGestureRecognizerDelegate {
     static let shared = FullScreenBackDelegate()
-    private func nav(of view: UIView?) -> UINavigationController? {
-        var r: UIResponder? = view?.next
-        while let cur = r {
-            if let n = cur as? UINavigationController { return n }
-            if let vc = cur as? UIViewController, let n = vc.navigationController { return n }
-            r = cur.next
-        }
-        return nil
-    }
+
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard let pan = g as? UIPanGestureRecognizer,
-              let nav = nav(of: g.view) else { return false }
-        // 页面自行拦截时（如网址助手还有网页历史，需先网页后退）不触发系统pop
+              let nav = FullScreenBack.nav(of: g.view) else { return false }
+        // 页面自行拦截时（如网址助手还有网页历史，需先网页后退）不触发返回
         if FullScreenBack.blockPop { return false }
         // 只有导航栈多于一页才允许返回
         guard nav.viewControllers.count > 1 else { return false }
+        // 有 modal（sheet / 弹窗）在展示时不触发 pop 转场：
+        // 两种转场叠加会把导航栈卡在中间态（导航栏空白、整页点不动）
+        guard nav.presentedViewController == nil else { return false }
         let t = pan.translation(in: g.view)
         // 只响应向右（返回方向）的横向拖动；纵向滚动不抢
         guard t.x > 2, abs(t.x) > abs(t.y) else { return false }
@@ -154,28 +119,46 @@ final class FullScreenBackDelegate: NSObject, UIGestureRecognizerDelegate {
 }
 
 enum FullScreenBack {
-    /// 页面内有需要优先处理的返回（网址助手网页历史）时置 true，拦截系统全屏pop
+    /// 页面内有需要优先处理的返回（网址助手网页历史）时置 true，拦截全屏返回
     static var blockPop = false
+
+    /// 沿 responder 链找手势所在的导航控制器
+    static func nav(of view: UIView?) -> UINavigationController? {
+        var r: UIResponder? = view?.next
+        while let cur = r {
+            if let n = cur as? UINavigationController { return n }
+            if let vc = cur as? UIViewController, let n = vc.navigationController { return n }
+            r = cur.next
+        }
+        return nil
+    }
+
     private static func install(on nav: UINavigationController) {
+        guard let sys = nav.interactivePopGestureRecognizer else { return }
+        // 系统手势必须保持 enabled：_UINavigationInteractiveTransition 依赖它做转场状态收尾，
+        // 被禁用时再手动调 handleNavigationTransition: 会卡在转场中间态（导航栏空白、整页点不动）
+        if !sys.isEnabled { sys.isEnabled = true }
         if nav.view.gestureRecognizers?.contains(where: { $0 is FullScreenPanGesture }) == true { return }
         // KVC 拿到系统边缘返回手势的 target（_UINavigationInteractiveTransition），
-        // 全屏手势直接驱动它的私有 handleNavigationTransition:，复用系统原生 pop 动画
-        guard let sys = nav.interactivePopGestureRecognizer,
-              let targets = sys.value(forKey: "_targets") as? [NSObject],
+        // 全屏手势直接驱动它的 handleNavigationTransition:，复用系统原生 pop 动画。
+        // 关键：系统手势本身保持 enabled（不再 disableSystemPop），
+        // 让 _UINavigationInteractiveTransition 的内部状态正常，转场才能被完整收尾。
+        guard let targets = sys.value(forKey: "_targets") as? [NSObject],
               let target = targets.first?.value(forKey: "_target") else { return }
         let sel = NSSelectorFromString("handleNavigationTransition:")
         let g = FullScreenPanGesture(target: target, action: sel)
         g.delegate = FullScreenBackDelegate.shared
         g.addTarget(FBSHaptic.shared, action: #selector(FBSHaptic.track(_:)))
         nav.view.addGestureRecognizer(g)
-
     }
+
     private static func walk(_ vc: UIViewController?) {
         guard let vc = vc else { return }
         if let n = vc as? UINavigationController { install(on: n) }
         for c in vc.children { walk(c) }
     }
-    /// 遍历所有窗口的所有导航控制器，全部装上全屏手势（与 dylib 插件行为一致）
+
+    /// 遍历所有窗口的所有导航控制器，全部装上全屏手势（幂等，可重复调用）
     static func install() {
         DispatchQueue.main.async {
             for scene in UIApplication.shared.connectedScenes {
@@ -185,7 +168,6 @@ enum FullScreenBack {
         }
     }
 }
-
 extension View {
     func interactiveEdgeSwipeBack(_ onSwipe: @escaping () -> Void) -> some View {
         modifier(InteractiveSwipeBackModifier(onSwipe: onSwipe))
