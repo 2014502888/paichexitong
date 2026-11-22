@@ -41,9 +41,15 @@ struct WaiwangView: View {
         }
         .navigationTitle("外网查询")
         .onAppear {
-            NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { _ in keyboardVisible = true }
-            NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { _ in keyboardVisible = false }
             FullScreenBack.install()
+        }
+        // 键盘通知改用 onReceive：随 SwiftUI 视图生命周期自动挂/摘，
+        // 不再用 addObserver 累加（旧写法每次 onAppear 加 2 个、从无注销，进出多次会叠成一堆）
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
         }
         .navigationBarBackButtonHidden(true)
         .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
@@ -672,7 +678,9 @@ struct WaiwangView: View {
                 UIApplication.shared.windows.first?.rootViewController?.present(activityVC, animated: true)
             }
         } catch {
+            #if DEBUG
             print("导出失败: \(error)")
+            #endif
         }
     }
 }

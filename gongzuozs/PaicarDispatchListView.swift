@@ -87,6 +87,8 @@ struct PaicarDispatchListView: View {
     @State private var pushApplyId: String?
     @State private var pushDispatchId: String?
     @State private var didInitialLoad = false   // 首次进入必加载（修复 onAppear 守卫 !loading 把首次加载挡住导致永远转圈）
+    /// 加载代际：每次 load() +1，用于让旧的 16 秒超时兜底失效（避免误把新一次加载判超时）
+    @State private var loadSeq = 0
 
     // UI
     @State private var toastMsg: String?
@@ -205,14 +207,14 @@ struct PaicarDispatchListView: View {
                                 ForEach(renderedItems, id: \.self) { item in
                                     switch item {
                                     case .apply(let o):
-                                        Button { pushApplyId = o.id } label: { applyCard(o) }
+                                        Button { openApplyDetail(o.id) } label: { applyCard(o) }
                                             .buttonStyle(.plain)
                                     case .dispatch(let o):
                                         Button {
                                             // 进详情前清除该单的"详情观察记录"：详情加载成功会重新写入，
                                             // 加载失败则无记录 → 返回不误刷
                                             PaicarFlags.detailSeenState.removeValue(forKey: o.id)
-                                            pushDispatchId = o.id
+                                            openDispatchDetail(o.id)
                                         } label: { dispatchCard(o) }
                                             .buttonStyle(.plain)
                                     case .hint(let isLast):
@@ -263,8 +265,9 @@ struct PaicarDispatchListView: View {
                 if let msg = toastMsg {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
+                            // 只有当前还是这条提示才清：2.2s 内又弹了新提示时，旧定时器不能把新提示吃掉
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }
@@ -362,6 +365,28 @@ struct PaicarDispatchListView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .paicarReloadAfterLogin)) { _ in
             load()
+        }
+    }
+
+    /// 打开申请单详情：手势返回不会把 NavigationLink 的 isActive 写回 false，
+    /// 所以「同一个单第二次点」时值没变不会重新 push。这里做同值复位：
+    /// 先置 nil，下一帧再设回，保证每次点击都能真正打开新的页面
+    private func openApplyDetail(_ id: String) {
+        if pushApplyId == id {
+            pushApplyId = nil
+            DispatchQueue.main.async { pushApplyId = id }
+        } else {
+            pushApplyId = id
+        }
+    }
+
+    /// 打开派车单详情（同 openApplyDetail 的同值复位处理）
+    private func openDispatchDetail(_ id: String) {
+        if pushDispatchId == id {
+            pushDispatchId = nil
+            DispatchQueue.main.async { pushDispatchId = id }
+        } else {
+            pushDispatchId = id
         }
     }
 
@@ -486,16 +511,26 @@ struct PaicarDispatchListView: View {
         }
         batchOrders = selected
         batchSelected.removeAll()
-        showBatchFinish = true
+        // 手势返回不会回写 showBatchFinish，同值再点先置 false、下一帧再开，
+        // 否则「手势退出批量结单后再点开始结单」不会重新 push
+        if showBatchFinish {
+            showBatchFinish = false
+            DispatchQueue.main.async { showBatchFinish = true }
+        } else {
+            showBatchFinish = true
+        }
     }
 
     private func load(showLoading: Bool = true) {
         if showLoading { loading = true }
         error = ""
         authError = false
-        // UI 级硬超时兜底：即使网络层极端异常，16 秒内必结束转圈并显示错误，不再无限转圈
+        loadSeq += 1
+        let seq = loadSeq
+        // UI 级硬超时兜底：即使网络层极端异常，16 秒内必结束转圈并显示错误，不再无限转圈。
+        // 带代际校验：连续触发多次 load 时，旧定时器不能把新一次加载提前判超时。
         DispatchQueue.main.asyncAfter(deadline: .now() + 16) {
-            guard self.loading else { return }
+            guard self.loading, self.loadSeq == seq else { return }
             self.loading = false
             self.error = "加载超时（网络无响应），请检查网络后重试"
         }
@@ -517,6 +552,10 @@ struct PaicarDispatchListView: View {
                     .filter { $0.statusCode == "003" || $0.statusCode == "004" }
                     .sorted { $0.statusCode < $1.statusCode }
                 dispatches = filteredDispatch
+                // 详情观察记录只保留仍在"待分配/已分配"里的单：已结单/已删除的一律清掉，
+                // 否则这张字典会随使用时间一直累积（只增不清）
+                let liveIds = Set(filteredDispatch.map { $0.id })
+                PaicarFlags.detailSeenState = PaicarFlags.detailSeenState.filter { liveIds.contains($0.key) }
                 // 用过滤后条数判断是否还有下一页：接口原始返回满 20 条但过滤后
                 // 不足 20 时不再误判"还有更多"，避免显示无效的"下滑查看更多"
                 hasMoreDispatch = filteredDispatch.count >= 20

@@ -93,7 +93,7 @@ struct PaicarQuickEditView: View {
                     PaicarToast(text: msg, dark: isDark, isError: toastError)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }
@@ -220,8 +220,12 @@ struct PaicarQuickEditView: View {
                 HStack(spacing: 8) {
                     Text("件数").font(.system(size: 13)).foregroundColor(fg).frame(width: 56, alignment: .leading)
                     TextField("件数", text: Binding(
-                        get: { rows[index]["number"] ?? "" },
-                        set: { rows[index]["number"] = $0 }
+                        get: { rows.indices.contains(index) ? (rows[index]["number"] ?? "") : "" },
+                        set: { newValue in
+                            // 前一行被删除时 index 可能已越界：旧写法直接 rows[index] 会崩，
+                            // 这里只写仍在范围内的行（编辑中删除其他行的极端场景）
+                            if rows.indices.contains(index) { rows[index]["number"] = newValue }
+                        }
                     ))
                     .keyboardType(.numberPad)
                     .font(.system(size: 13))

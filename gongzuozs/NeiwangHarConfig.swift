@@ -11,7 +11,8 @@ class NeiwangHarConfig {
     private let defaults = UserDefaults.standard
 
     func load() {
-        sessionId = defaults.string(forKey: "sessionId") ?? ""
+        // sessionId 是内网会话凭据，走 Keychain（旧明文数据首次读取时自动迁移）
+        sessionId = SecureStore.migrated("sessionId") ?? ""
         userAgent = defaults.string(forKey: "userAgent") ?? ""
         userId = defaults.string(forKey: "userId") ?? ""
         userName = defaults.string(forKey: "userName") ?? ""
@@ -22,7 +23,7 @@ class NeiwangHarConfig {
         self.userAgent = userAgent
         self.userId = userId
         self.userName = userName
-        defaults.set(sessionId, forKey: "sessionId")
+        SecureStore.save(sessionId, for: "sessionId")
         defaults.set(userAgent, forKey: "userAgent")
         defaults.set(userId, forKey: "userId")
         defaults.set(userName, forKey: "userName")

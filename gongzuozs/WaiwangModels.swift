@@ -64,7 +64,17 @@ struct WaiwangMailResult: Identifiable, Equatable {
     }
 
     static func == (lhs: WaiwangMailResult, rhs: WaiwangMailResult) -> Bool {
-        lhs.mailNum == rhs.mailNum
+        // 不能只比 mailNum：同一单号在二次查询后状态会变（失败→成功、轨迹增加），
+        // 只比单号会让"相等"始终成立，依赖 == 的刷新/比较会漏掉变化
+        lhs.id == rhs.id
+            && lhs.mailNum == rhs.mailNum
+            && lhs.status == rhs.status
+            && lhs.error == rhs.error
+            && lhs.lastTime == rhs.lastTime
+            && lhs.statusCode == rhs.statusCode
+            && lhs.traceLen == rhs.traceLen
+            && lhs.isDuplicate == rhs.isDuplicate
+            && lhs.traces.count == rhs.traces.count
     }
 }
 

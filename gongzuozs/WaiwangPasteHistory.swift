@@ -40,12 +40,11 @@ enum WaiwangPasteHistory {
     /// 历史文件放在 Library/Application Support/，不在 iOS「文件」APP 里可见；
     /// 首次启动时把老版本 Documents/waiwang_paste_history.json 迁过来，不丢历史。
     private static var fileURL: URL {
-        let dir = try! FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )
+        // 不用 try!（磁盘/权限异常会直接崩）：取不到 Application Support 就退回临时目录，
+        // 目录创建失败也不影响读写（读写本身都是 try? 兜底）
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("waiwang_paste_history.json")
     }
 
@@ -252,8 +251,11 @@ struct WaiwangPasteHistoryView: View {
             .overlay(alignment: .center) {
                 Button {
                     UIPasteboard.general.string = item.content
-                    toastMsg = "已复制 \(item.count) 条单号"
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { toastMsg = nil }
+                    let text = "已复制 \(item.count) 条单号"
+                    toastMsg = text
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        if toastMsg == text { toastMsg = nil }
+                    }
                 } label: {
                     Text("复制")
                         .font(.system(size: 12, weight: .medium))
@@ -345,9 +347,10 @@ struct PasteHistoryDetailView: View {
 
             Button {
                 UIPasteboard.general.string = item.content
-                toastMsg = "已复制全部内容"
+                let text = "已复制全部内容"
+                toastMsg = text
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                    self.toastMsg = nil
+                    if toastMsg == text { toastMsg = nil }
                 }
             } label: {
                 Text("复制全部内容")

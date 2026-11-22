@@ -33,19 +33,19 @@ enum WangzhizhushouConfig {
 
 enum WebPasswordStore {
     static func get(_ host: String) -> (String, String)? {
-        let d = UserDefaults.standard
-        guard let a = d.string(forKey: "wh_account_" + host),
-              let p = d.string(forKey: "wh_password_" + host) else { return nil }
+        // Keychain 优先，旧 UserDefaults 数据首次读取时自动迁移
+        let a = SecureStore.migrated("wh_account_" + host) ?? ""
+        let p = SecureStore.migrated("wh_password_" + host) ?? ""
+        guard !a.isEmpty || !p.isEmpty else { return nil }
         return (a, p)
     }
     static func save(_ host: String, _ account: String, _ password: String) {
-        let d = UserDefaults.standard
         if account.isEmpty && password.isEmpty {
-            d.removeObject(forKey: "wh_account_" + host)
-            d.removeObject(forKey: "wh_password_" + host)
+            SecureStore.delete("wh_account_" + host)
+            SecureStore.delete("wh_password_" + host)
         } else {
-            d.set(account, forKey: "wh_account_" + host)
-            d.set(password, forKey: "wh_password_" + host)
+            SecureStore.save(account, for: "wh_account_" + host)
+            SecureStore.save(password, for: "wh_password_" + host)
         }
     }
 }
@@ -241,20 +241,29 @@ struct WangzhizhushouWebView: UIViewRepresentable {
             }
         }
 
-        // MARK: 自动填充（对应安卓 autofillCredentials，JS 注入账号密码）
-        // 关键：页面上没有密码框就不填（首页/帖子页没有 password 输入框，
+        // MARK: 自动填充（对应安卓 autofillCredentials，JS 注入账号密码）        // 关键：页面上没有密码框就不填（首页/帖子页没有 password 输入框，
         //      避免把账号误填进搜索框）；用户名也只认 name/id 明确是账号的输入框，
         //      不再用 input[type="text"] 通配（那会命中搜索框）。
         //      每次页面加载都跑一次 JS：没密码框时直接 return，幂等无副作用；
         //      这样首页跑一次不填，用户进到登录页时仍会自动填入。
+        /// 把一个字符串转成 JS 字符串字面量（含引号）：
+        /// 旧写法 try! JSONSerialization + 强制解包，磁盘/序列化异常会直接崩；
+        /// 这里失败就退化成空字符串，最多填不进去，不会崩
+        private static func jsLiteral(_ s: String) -> String {
+            guard let data = try? JSONSerialization.data(withJSONObject: [s]),
+                  let text = String(data: data, encoding: .utf8),
+                  text.hasPrefix("["), text.hasSuffix("]") else {
+                return "\"\""
+            }
+            return String(text.dropFirst().dropLast())
+        }
+
         private func autoFillIfNeeded(_ webView: WKWebView) {
             guard let url = webView.url else { return }
             let host = WangzhizhushouConfig.host(of: url.absoluteString)
             guard let cred = WebPasswordStore.get(host) else { return }
-            let safeAccount = String(data: try! JSONSerialization.data(withJSONObject: [cred.0]), encoding: .utf8)!
-                .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-            let safePassword = String(data: try! JSONSerialization.data(withJSONObject: [cred.1]), encoding: .utf8)!
-                .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            let safeAccount = Self.jsLiteral(cred.0)
+            let safePassword = Self.jsLiteral(cred.1)
             let script = """
             (function() {
                 var p = document.querySelector('input[type="password"]');
@@ -343,7 +352,9 @@ struct WangzhizhushouView: View {
         .background(pageBg)
         .clipped()
         .navigationBarHidden(true)
-        // 右缘左滑：直接网页后退（与左上角返回按钮效果一致，不做跟手预览）
+        // 右缘左滑：网页有上一页就网页后退（与左上角返回按钮一致，不做跟手预览）；
+        // 网页没有上一页时退出本页，和左缘返回的行为保持一致
+        // （旧逻辑这里直接 return，表现为"滑了没反应"）
         .highPriorityGesture(
             DragGesture(minimumDistance: 30)
                 .onEnded { value in
@@ -351,29 +362,24 @@ struct WangzhizhushouView: View {
                     let sx = value.startLocation.x
                     let dx = value.translation.width
                     let dy = value.translation.height
-                    guard abs(dy) < 80, sx > w - 45, dx < -60,
-                          let wv = webView(at: currentIndex), wv.canGoBack else { return }
-                    wv.goBack()
+                    guard abs(dy) < 80, sx > w - 45, dx < -60 else { return }
+                    if let wv = webView(at: currentIndex), wv.canGoBack {
+                        wv.goBack()
+                    } else {
+                        presentationMode.wrappedValue.dismiss()
+                    }
                 }
         )
         .sheet(isPresented: $showAccount) {
             WangzhizhushouAccountView()
         }
-        .sheet(isPresented: $showShare) {
+        .sheet(isPresented: $showShare, onDismiss: { shareURL = nil }) {
             if let url = shareURL {
                 ShareSheet(items: [url])
             }
         }
         .onChange(of: currentIndex) { newIndex in
             title = WangzhizhushouConfig.sites[newIndex].name
-        }
-        .onChange(of: showShare) { showing in
-            if showing {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    showShare = false
-                    shareURL = nil
-                }
-            }
         }
     }
 

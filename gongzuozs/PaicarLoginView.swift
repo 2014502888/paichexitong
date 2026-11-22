@@ -107,27 +107,77 @@ struct PaicarModuleView: View {
             navMode = ""
         }
         .onReceive(NotificationCenter.default.publisher(for: .paicarOpenNewApply)) { _ in
-            navTarget = .newApply
+            openModule(.newApply)
         }
         .onReceive(NotificationCenter.default.publisher(for: .paicarOpenQuickEdit)) { _ in
-            navTarget = .quickEdit
+            openModule(.quickEdit)
         }
         .onReceive(NotificationCenter.default.publisher(for: .paicarOpenEditApply)) { note in
-            navPostId = (note.userInfo?["orderId"] as? String) ?? ""
-            navTarget = .editApply
+            openEditApply((note.userInfo?["orderId"] as? String) ?? "")
         }
         .onReceive(NotificationCenter.default.publisher(for: .paicarOpenArrange)) { note in
-            navOrderId = (note.userInfo?["orderId"] as? String) ?? ""
-            navTarget = .arrange
+            openArrange((note.userInfo?["orderId"] as? String) ?? "")
         }
         .onReceive(NotificationCenter.default.publisher(for: .paicarOpenFinish)) { note in
-            navOrderId = (note.userInfo?["orderId"] as? String) ?? ""
-            navMode = (note.userInfo?["mode"] as? String) ?? ""
-            navTarget = .finish
+            openFinish((note.userInfo?["orderId"] as? String) ?? "",
+                       (note.userInfo?["mode"] as? String) ?? "")
         }
         // 登录后右缘左滑由 PaicarHomeView 自己处理(切回全部列表),不在此dismiss;
         // 未登录时(登录页)右缘左滑退出派车模块
         .modifier(PaicarModuleBackModifier(loggedIn: loggedIn))
+    }
+
+    /// 打开模块级页面：手势返回不会把 NavigationLink(isActive:) 写回 false，
+    /// 同一个入口第二次点时值没变不会重新 push（表现为点了没反应）。
+    /// 同值先置 nil、下一帧再设回，保证每次点击都能真正打开。
+    private func openModule(_ target: PaicarNavTarget) {
+        if navTarget == target {
+            navTarget = .none
+            DispatchQueue.main.async { navTarget = target }
+        } else {
+            navTarget = target
+        }
+    }
+
+    private func openEditApply(_ orderId: String) {
+        if navTarget == .editApply && navPostId == orderId {
+            navTarget = .none
+            DispatchQueue.main.async {
+                navPostId = orderId
+                navTarget = .editApply
+            }
+        } else {
+            navPostId = orderId
+            navTarget = .editApply
+        }
+    }
+
+    private func openArrange(_ orderId: String) {
+        if navTarget == .arrange && navOrderId == orderId {
+            navTarget = .none
+            DispatchQueue.main.async {
+                navOrderId = orderId
+                navTarget = .arrange
+            }
+        } else {
+            navOrderId = orderId
+            navTarget = .arrange
+        }
+    }
+
+    private func openFinish(_ orderId: String, _ mode: String) {
+        if navTarget == .finish && navOrderId == orderId && navMode == mode {
+            navTarget = .none
+            DispatchQueue.main.async {
+                navOrderId = orderId
+                navMode = mode
+                navTarget = .finish
+            }
+        } else {
+            navOrderId = orderId
+            navMode = mode
+            navTarget = .finish
+        }
     }
 
     /// 自动登入（对齐 54 版 06f9600）：有记住账密且未登录时，直接用账密调 login() 拿新 token，
@@ -156,7 +206,11 @@ struct PaicarModuleView: View {
     private func isActive(_ t: PaicarNavTarget) -> Binding<Bool> {
         Binding(
             get: { navTarget == t },
-            set: { if !$0 { navTarget = .none } }
+            // 只有当前 target 仍是自己时才清空：从 A 页切到 B 页时，A 的 Link 会回调 false，
+            // 旧写法会把刚设好的 B 也一并清成 none，导致 B 打不开
+            set: { newValue in
+                if !newValue, navTarget == t { navTarget = .none }
+            }
         )
     }
 }
@@ -268,7 +322,7 @@ struct PaicarLoginView: View {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toast = nil
+                                if self.toast == msg { self.toast = nil }
                             }
                         }
                 }

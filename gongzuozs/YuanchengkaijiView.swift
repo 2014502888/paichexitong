@@ -11,7 +11,7 @@ struct YuanchengkaijiView: View {
     @State private var account = ""
     @State private var password = ""
     @State private var remember = false
-    @State private var cookie: String = UserDefaults.standard.string(forKey: "rb_cookie") ?? ""
+    @State private var cookie: String = SecureStore.migrated("rb_cookie") ?? ""
     @State private var devices: [(name: String, id: String)] = []
     @State private var isLoading = false
     @State private var toastMsg: String?
@@ -79,8 +79,9 @@ struct YuanchengkaijiView: View {
             let d = UserDefaults.standard
             remember = d.bool(forKey: "rb_remember")
             if remember {
-                account = d.string(forKey: "rb_account") ?? ""
-                password = d.string(forKey: "rb_password") ?? ""
+                // 账密走 Keychain（旧明文数据首次读取时自动迁移）
+                account = SecureStore.migrated("rb_account") ?? ""
+                password = SecureStore.migrated("rb_password") ?? ""
             }
             if isLoggedIn {
                 devices = loadDevices()
@@ -92,7 +93,7 @@ struct YuanchengkaijiView: View {
                     ToastLabel(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }
@@ -272,15 +273,15 @@ struct YuanchengkaijiView: View {
                 let value = String(setCookie[m]).replacingOccurrences(of: "Share_ESPopenid=", with: "")
                 let newCookie = "Share_ESPopenid=" + value
                 self.cookie = newCookie
-                UserDefaults.standard.set(newCookie, forKey: "rb_cookie")
+                SecureStore.save(newCookie, for: "rb_cookie")
                 if self.remember {
                     UserDefaults.standard.set(true, forKey: "rb_remember")
-                    UserDefaults.standard.set(self.account, forKey: "rb_account")
-                    UserDefaults.standard.set(self.password, forKey: "rb_password")
+                    SecureStore.save(self.account, for: "rb_account")
+                    SecureStore.save(self.password, for: "rb_password")
                 } else {
                     UserDefaults.standard.set(false, forKey: "rb_remember")
-                    UserDefaults.standard.removeObject(forKey: "rb_account")
-                    UserDefaults.standard.removeObject(forKey: "rb_password")
+                    SecureStore.delete("rb_account")
+                    SecureStore.delete("rb_password")
                 }
                 let parsed = Self.parseDevices(html)
                 self.devices = parsed

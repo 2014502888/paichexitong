@@ -162,7 +162,7 @@ struct PaicarApplyEditView: View {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }
@@ -338,8 +338,8 @@ struct PaicarApplyEditView: View {
                     number: "\(totalNumber)", liaisonId: liaisonId,
                     routeId: routeId, carSpecs: carSpecs, remarks: remarks.trimmingCharacters(in: .whitespacesAndNewlines)
                 )
-                saving = false
                 if r.ok {
+                    // 成功时保持 saving=true 直到页面关闭，避免 0.8 秒关闭窗口内连点重复保存
                     toastMsg = "保存成功"
                     // 通知列表页数据已变：返回派车单界面时自动重载
                     PaicarFlags.dispatchDirty = true
@@ -347,6 +347,7 @@ struct PaicarApplyEditView: View {
                         presentationMode.wrappedValue.dismiss()
                     }
                 } else {
+                    saving = false
                     toastMsg = (r.dataMap["msg"] as? String) ?? "保存失败"
                 }
             } catch {
@@ -496,7 +497,7 @@ struct PaicarArrangeView: View {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }
@@ -625,13 +626,14 @@ struct PaicarArrangeView: View {
     }
 
     private func submit() {
+        if submitting { return }   // 防连点重复分配
         if carNo.isEmpty { toastMsg = "请选择车牌号"; return }
         if driverId.isEmpty { toastMsg = "请选择驾驶员"; return }
         submitting = true
         Task {
             do {
                 _ = try await PaicarApi.arrangeCar(id: orderId, carNo: carNo, driverId: driverId)
-                submitting = false
+                // 成功时保持 submitting=true 直到页面关闭，避免 0.8 秒窗口内连点重复分配
                 toastMsg = "分配成功"
                 PaicarFlags.dispatchDirty = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {

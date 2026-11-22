@@ -80,19 +80,39 @@ enum NeiwangTrackParsing {
 
 final class NeiwangAsyncSemaphore {
     private var count: Int
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [(UUID, CheckedContinuation<Void, Error>)] = []
     private let lock = NSLock()
     init(value: Int) { self.count = value }
-    func wait() async {
-        await withCheckedContinuation { cont in
+    /// 支持取消：点「停止」时，排队中的任务会立刻被移出队列并抛 CancellationError，
+    /// 不再等前面每一条真实请求跑完才逐个放行（旧实现要串行排空，几十秒才停得下来）
+    func wait() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                if count > 0 { count -= 1; lock.unlock(); cont.resume() }
+                else { waiters.append((id, cont)); lock.unlock() }
+            }
+        } onCancel: {
             lock.lock()
-            if count > 0 { count -= 1; lock.unlock(); cont.resume() }
-            else { waiters.append(cont); lock.unlock() }
+            if let idx = waiters.firstIndex(where: { $0.0 == id }) {
+                let cont = waiters.remove(at: idx).1
+                lock.unlock()
+                cont.resume(throwing: CancellationError())
+            } else {
+                // 已经拿到许可：由调用方检查 Task.isCancelled 后自行 signal 归还
+                lock.unlock()
+            }
         }
     }
     func signal() {
         lock.lock()
-        if !waiters.isEmpty { let w = waiters.removeFirst(); lock.unlock(); w.resume() }
+        if !waiters.isEmpty { let w = waiters.removeFirst().1; lock.unlock(); w.resume() }
         else { count += 1; lock.unlock() }
     }
 }
@@ -126,10 +146,20 @@ final class NeiwangQueryEngine: ObservableObject {
     @Published var sessionExpired = false
     private var currentTask: Task<Void, Never>?
     private let ticker = NeiwangTicker()
+    /// 查询代际：start/cancel 都会 +1。旧任务看到代号不匹配就彻底停手，
+    /// 避免「点停止后旧任务还在往 results 里写」把已补好的取消结果冲掉
+    private var generation = 0
+    /// 本次查询的完整单号（取消时按它补齐"已取消"，保证列表行数与输入一致）
+    private var allNums: [String] = []
+    /// 已收到的结果（按输入下标），取消时与 allNums 合并重建
+    private var collectedForCancel: [Int: NeiwangMailResult] = [:]
+    /// 后台任务：给查询多争取约 30 秒后台时间（旧实现退后台立即被系统挂起）
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     deinit {
         currentTask?.cancel()
         ticker.stop()
+        endBackgroundTask()
     }
 
     var successResults: [NeiwangMailResult] { results.filter { $0.error == nil && !$0.isDuplicate } }
@@ -144,78 +174,133 @@ final class NeiwangQueryEngine: ObservableObject {
         let nums = NeiwangTrackParsing.parseInput(inputText)
         guard !nums.isEmpty else { return }
         let startDate = Date()
+        generation += 1
+        let gen = generation
+        allNums = nums
+        collectedForCancel = [:]
         total = nums.count; completed = 0; results = []; isQuerying = true
         rateLimited = false
         sessionExpired = false
-        currentTask = Task { [weak self] in await self?.run(nums: nums, start: startDate) }
+        beginBackgroundTask()
+        currentTask = Task { [weak self] in await self?.run(nums: nums, start: startDate, gen: gen) }
         ticker.start { [weak self] in self?.elapsedSeconds = Date().timeIntervalSince(startDate) }
     }
     func cancel() {
-        currentTask?.cancel(); currentTask = nil; ticker.stop(); isQuerying = false; total = 0; elapsedSeconds = 0
-        rateLimited = false
-        sessionExpired = false
+        generation += 1
+        currentTask?.cancel(); currentTask = nil; ticker.stop()
+        isQuerying = false
+        // 按完整单号重建：已收到的保留，没跑完的补「已取消」。
+        // 旧实现把 total 归零但 results 不清，提示条会和列表打架；也不补结果，列表行数比输入少
+        if !allNums.isEmpty {
+            var ordered: [NeiwangMailResult] = []
+            for (i, num) in allNums.enumerated() {
+                if let r = collectedForCancel[i] {
+                    ordered.append(r)
+                } else {
+                    ordered.append(NeiwangMailResult(mailNum: num, traces: [], weight: "", fee: "", destProvince: "", destCity: "", error: "已取消"))
+                }
+            }
+            var seen = Set<String>()
+            for i in ordered.indices {
+                if seen.contains(ordered[i].mailNum) { ordered[i].isDuplicate = true }
+                else { seen.insert(ordered[i].mailNum) }
+            }
+            results = ordered
+            completed = ordered.filter { $0.error != "已取消" }.count
+        }
+        endBackgroundTask()
+    }
+
+    private func beginBackgroundTask() {
+        endBackgroundTask()
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "NeiwangQuery") { [weak self] in
+            self?.endBackgroundTask()
+        }
+    }
+
+    private func endBackgroundTask() {
+        if backgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTaskID)
+            backgroundTaskID = .invalid
+        }
     }
 
     @MainActor
-    private func run(nums: [String], start: Date) async {
+    private func run(nums: [String], start: Date, gen: Int) async {
         defer {
-            if !Task.isCancelled { isQuerying = false; ticker.stop(); elapsedSeconds = Date().timeIntervalSince(start) }
+            if gen == generation {
+                isQuerying = false
+                ticker.stop()
+                if !Task.isCancelled { elapsedSeconds = Date().timeIntervalSince(start) }
+                endBackgroundTask()
+            }
         }
         let semaphore = NeiwangAsyncSemaphore(value: concurrency)
         var collected: [Int: NeiwangMailResult] = [:]
         await withTaskGroup(of: (Int, NeiwangMailResult).self) { group in
             for (index, num) in nums.enumerated() {
-                if Task.isCancelled { break }
+                if Task.isCancelled || gen != generation { break }
                 group.addTask {
-                    await semaphore.wait()
-                    if Task.isCancelled {
-                        await semaphore.signal()
+                    do {
+                        try await semaphore.wait()
+                    } catch {
+                        // 排队中被取消：还没拿到许可，不需要 signal
                         return (index, NeiwangMailResult(mailNum: num, traces: [], weight: "", fee: "", destProvince: "", destCity: "", error: "已取消"))
                     }
+                    if Task.isCancelled {
+                        semaphore.signal()
+                        return (index, NeiwangMailResult(mailNum: num, traces: [], weight: "", fee: "", destProvince: "", destCity: "", error: "已取消"))
+                    }
+                    // 标记的读写统一放主线程（@Published 只能在主线程写；读也同线程，保证先写后读的顺序）
+                    let limited = await MainActor.run { self.rateLimited }
                     // 🆕 已触发服务端次数限制：剩余单号不再发请求，直接标记停止
-                    if self.rateLimited {
-                        await semaphore.signal()
+                    if limited {
+                        semaphore.signal()
                         return (index, NeiwangMailResult(mailNum: num, traces: [], weight: "", fee: "", destProvince: "", destCity: "", error: "已停止（服务端次数限制）"))
                     }
                     // 🆕 登录会话已失效：剩余单号不再发请求
-                    if self.sessionExpired {
-                        await semaphore.signal()
+                    let expired = await MainActor.run { self.sessionExpired }
+                    if expired {
+                        semaphore.signal()
                         return (index, NeiwangMailResult(mailNum: num, traces: [], weight: "", fee: "", destProvince: "", destCity: "", error: "已停止（会话失效）"))
                     }
                     do {
                         let json = try await Neiwang.shared.query(mailNo: num)
-                        await semaphore.signal()
+                        semaphore.signal()
                         // 🆕 检测服务端限次：达到最大次数时标记，剩余查询立即停止
                         if let msg = json["msg"] as? String, msg.contains("次数") || msg.contains("限制") {
-                            self.rateLimited = true
+                            await MainActor.run { self.rateLimited = true }
                         }
                         return (index, self.parseResult(num, json: json))
                     } catch let e as SessionExpiredError {
                         // 🆕 会话失效：标记并停止剩余查询，弹窗提示重新导入 HAR
-                        await semaphore.signal()
-                        self.sessionExpired = true
+                        semaphore.signal()
+                        await MainActor.run { self.sessionExpired = true }
                         return (index, NeiwangMailResult(mailNum: num, traces: [], weight: "", fee: "", destProvince: "", destCity: "", error: "会话失效：\(e.message)"))
                     } catch {
                         do {
                             let json = try await Neiwang.shared.query(mailNo: num)
-                            await semaphore.signal()
+                            semaphore.signal()
                             if let msg = json["msg"] as? String, msg.contains("次数") || msg.contains("限制") {
-                                self.rateLimited = true
+                                await MainActor.run { self.rateLimited = true }
                             }
                             return (index, self.parseResult(num, json: json))
                         } catch let e2 as SessionExpiredError {
-                            await semaphore.signal()
-                            self.sessionExpired = true
+                            semaphore.signal()
+                            await MainActor.run { self.sessionExpired = true }
                             return (index, NeiwangMailResult(mailNum: num, traces: [], weight: "", fee: "", destProvince: "", destCity: "", error: "会话失效：\(e2.message)"))
                         } catch {
-                            await semaphore.signal()
+                            semaphore.signal()
                             return (index, NeiwangMailResult(mailNum: num, traces: [], weight: "", fee: "", destProvince: "", destCity: "", error: "查询失败"))
                         }
                     }
                 }
             }
             for await (index, result) in group {
+                // 代号不匹配（已点停止/已开新查询）：不再往 UI 写，避免把取消结果冲掉
+                if gen != generation { break }
                 collected[index] = result
+                collectedForCancel[index] = result
                 completed = collected.count
                 var ordered = (0..<nums.count).compactMap { collected[$0] }
                 var seen2 = Set<String>()
@@ -310,9 +395,14 @@ struct NeiwangView: View {
         }
         .navigationTitle("内网查询")
         .onAppear {
-            NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { _ in keyboardVisible = true }
-            NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { _ in keyboardVisible = false }
             FullScreenBack.install()
+        }
+        // 键盘通知改用 onReceive：随视图生命周期自动挂/摘，不再累加 observer
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
         }
         .navigationBarBackButtonHidden(true)
         .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }

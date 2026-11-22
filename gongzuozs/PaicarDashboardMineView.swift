@@ -245,7 +245,7 @@ struct PaicarMineView: View {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }
@@ -335,7 +335,7 @@ struct ChangePwdSheet: View {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }

@@ -147,7 +147,9 @@ struct PaicarDetailView: View {
         .navigationBarHidden(true)
         .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
         .onAppear {
-            load()
+            // 只在还没数据时加载：从照片预览（fullScreenCover）关掉回来也会触发 onAppear，
+            // 每次都重拉会闪一下转圈；删除照片等真正改数据的操作自己会调 load()
+            if order == nil { load() }
         }
         .overlay(
             Group {
@@ -155,7 +157,7 @@ struct PaicarDetailView: View {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }
@@ -549,7 +551,7 @@ struct PaicarApplyDetailView: View {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }

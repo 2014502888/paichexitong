@@ -11,7 +11,9 @@ class NeiwangAreaUtil {
 
     private func load() {
         guard let path = Bundle.main.path(forResource: "area", ofType: "json") else {
+            #if DEBUG
             print("area.json not found")
+            #endif
             return
         }
         do {
@@ -28,7 +30,9 @@ class NeiwangAreaUtil {
                   let json = try JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
                   let area0 = json["area0"] as? [String: String],
                   let area1 = json["area1"] as? [String: [Any]] else {
+                #if DEBUG
                 print("parse area.json failed")
+                #endif
                 return
             }
             // area1: 省编码 -> [[城市名, 城市编码], ...]
@@ -40,9 +44,13 @@ class NeiwangAreaUtil {
                     }
                 }
             }
+            #if DEBUG
             print("NeiwangAreaUtil loaded \(cityToProvince.count) cities")
+            #endif
         } catch {
+            #if DEBUG
             print("NeiwangAreaUtil error: \(error)")
+            #endif
         }
     }
 

@@ -540,24 +540,24 @@ enum PaicarSession {
 
     static var loggedIn: Bool { PaicarApi.token.isEmpty == false }
 
+    // 账密不再明文存 UserDefaults：走 Keychain，旧数据首次读取时自动迁移，Keychain 不可用则回退
     static var savedUserNo: String {
-        UserDefaults.standard.string(forKey: kUserNo) ?? ""
+        SecureStore.migrated(kUserNo) ?? ""
     }
     static var savedUserPwd: String {
-        UserDefaults.standard.string(forKey: kUserPwd) ?? ""
+        SecureStore.migrated(kUserPwd) ?? ""
     }
 
     static func load() {
-        PaicarApi.token = UserDefaults.standard.string(forKey: kToken) ?? ""
+        PaicarApi.token = SecureStore.migrated(kToken) ?? ""
         PaicarApi.userId = UserDefaults.standard.string(forKey: kUser) ?? ""
     }
 
     static func save(token: String, userId: String, userNo: String, userPwd: String = "") {
-        let d = UserDefaults.standard
-        d.set(token, forKey: kToken)
-        d.set(userId, forKey: kUser)
-        d.set(userNo, forKey: kUserNo)
-        if !userPwd.isEmpty { d.set(userPwd, forKey: kUserPwd) }
+        SecureStore.save(token, for: kToken)
+        UserDefaults.standard.set(userId, forKey: kUser)
+        SecureStore.save(userNo, for: kUserNo)
+        if !userPwd.isEmpty { SecureStore.save(userPwd, for: kUserPwd) }
         PaicarApi.token = token
         PaicarApi.userId = userId
         // 登录态变了，旧的 profile（organId/rolesId）可能属于上一个账号，必须清缓存重新拉，
@@ -566,9 +566,8 @@ enum PaicarSession {
     }
 
     static func clear() {
-        let d = UserDefaults.standard
-        d.removeObject(forKey: kToken)
-        d.removeObject(forKey: kUser)
+        SecureStore.delete(kToken)
+        UserDefaults.standard.removeObject(forKey: kUser)
         PaicarApi.token = ""
         PaicarApi.userId = ""
         PaicarApi.hasLoadedOnce = false
@@ -580,11 +579,9 @@ enum PaicarSession {
 
 enum PaicarProfileHolder {
     static var profile: PaicarProfile?
-    static var loading = false
 
     static func reset() {
         profile = nil
-        loading = false
     }
 
     static func load() async throws -> PaicarProfile {

@@ -263,7 +263,7 @@ struct PaicarBatchFinishView: View {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }
@@ -276,6 +276,7 @@ struct PaicarBatchFinishView: View {
             PhotoPicker(maxCount: maxImages - currentDrafts.count,
                         onClose: { showPhotoPicker = false }) { images in
                 for img in images {
+                    guard drafts.indices.contains(current) else { break }
                     if drafts[current].count >= maxImages { break }
                     if let data = img.jpegData(compressionQuality: 0.85) {
                         let fileName = "img_\(Int(Date().timeIntervalSince1970 * 1000))_\(drafts[current].count).jpg"
@@ -288,6 +289,7 @@ struct PaicarBatchFinishView: View {
             NotificationCenter.default.post(name: .paicarRehideNavigationBar, object: nil)
         }) {
             CameraCapture(onClose: { showCamera = false }) { image in
+                guard drafts.indices.contains(current) else { return }
                 if drafts[current].count >= maxImages { return }
                 if let data = image.jpegData(compressionQuality: 0.85) {
                     let fileName = "img_\(Int(Date().timeIntervalSince1970 * 1000))_\(drafts[current].count).jpg"
@@ -443,9 +445,9 @@ struct PaicarBatchFinishView: View {
     private func submitAll() {
         if submitting { return }
         submitting = true
-        // 照片总数 = 未跳过各部已选照片数之和（动态计算，跳过的不计入进度）
+        // 照片总数 = 未跳过各部「还没上传」的照片数之和（已传过的不计入，重试时进度分母不再虚高）
         uploadTotal = drafts.enumerated().reduce(0) { sum, item in
-            skipped.contains(orders[item.offset].id) ? sum : sum + item.element.count
+            skipped.contains(orders[item.offset].id) ? sum : sum + item.element.filter { !$0.uploaded }.count
         }
         uploadDone = 0
         showUploadProgress = true
@@ -538,7 +540,7 @@ struct PaicarBatchFinishView: View {
         var updated = drafts[idx]
         for i in successIdx {
             let d = updated[i]
-            updated[i] = DraftImage(fileName: d.fileName, data: d.data, uploaded: true)
+            updated[i] = DraftImage(id: d.id, fileName: d.fileName, data: d.data, uploaded: true)
         }
         drafts[idx] = updated
         if !failed.isEmpty {
@@ -587,7 +589,7 @@ struct PaicarBatchFinishView: View {
 
     private var imagesGrid: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-            ForEach(Array(currentDrafts.enumerated()), id: \.offset) { idx, d in
+            ForEach(currentDrafts) { d in
                 VStack(spacing: 2) {
                     if let img = UIImage(data: d.data) {
                         Image(uiImage: img)
@@ -598,7 +600,7 @@ struct PaicarBatchFinishView: View {
                             .cornerRadius(4)
                     }
                     Button {
-                        if !d.uploaded {
+                        if !d.uploaded, let idx = drafts[current].firstIndex(where: { $0.id == d.id }) {
                             drafts[current].remove(at: idx)
                         }
                     } label: {

@@ -104,8 +104,6 @@ final class FullScreenBackDelegate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard let pan = g as? UIPanGestureRecognizer,
               let nav = FullScreenBack.nav(of: g.view) else { return false }
-        // 页面自行拦截时（如网址助手还有网页历史，需先网页后退）不触发返回
-        if FullScreenBack.blockPop { return false }
         // 只有导航栈多于一页才允许返回
         guard nav.viewControllers.count > 1 else { return false }
         // 转场进行中不响应（参照 Telegram 移植版 FullScreenBackTweak）：
@@ -124,9 +122,6 @@ final class FullScreenBackDelegate: NSObject, UIGestureRecognizerDelegate {
 }
 
 enum FullScreenBack {
-    /// 页面内有需要优先处理的返回（网址助手网页历史）时置 true，拦截全屏返回
-    static var blockPop = false
-
     /// 沿 responder 链找手势所在的导航控制器
     static func nav(of view: UIView?) -> UINavigationController? {
         var r: UIResponder? = view?.next

@@ -10,7 +10,9 @@ final class WaiwangQueryEngine: ObservableObject {
     @Published var total = 0
     @Published var completed = 0
     @Published var elapsedSeconds: Double = 0
-    @Published var successSort: SuccessSort = .traceCountAsc
+    @Published var successSort: SuccessSort = .traceCountAsc {
+        didSet { partitionsDirty = true }
+    }
 
     // 首查并发：可调 1~20，默认 8（实测服务器吞吐约 4~5 单/秒，8 并发性价比最高）
     @Published var concurrency = 8
@@ -24,7 +26,20 @@ final class WaiwangQueryEngine: ObservableObject {
     @Published var requeryExcluded = 0            // 被排除的"无物流信息"条数
     @Published var requeryElapsedSeconds: Double = 0   // 重查用时（失败页显示，不动首查用时）
 
-    @Published private(set) var results: [WaiwangMailResult] = []
+    @Published private(set) var results: [WaiwangMailResult] = [] {
+        didSet { partitionsDirty = true }
+    }
+
+    // 分区缓存：成功/异常/失败/重复、计数、可重查单号都只随 results/successSort 变化重算一次。
+    // 旧实现每个 getter 都 filter+sort，视图每帧多次调用，3 万条时每帧几遍 O(n log n)，滚动掉帧
+    private var partitionsDirty = true
+    private var cachedSuccess: [WaiwangMailResult] = []
+    private var cachedAbnormal: [WaiwangMailResult] = []
+    private var cachedFailed: [WaiwangMailResult] = []
+    private var cachedDuplicate: [WaiwangMailResult] = []
+    private var cachedSuccessCount = 0
+    private var cachedRequeryable: [String] = []
+    private var cachedHasRequeryable = false
     // 批次代号：每次新首查 +1，拼进每行 id（"批次-输入位置"）。
     // 同一批次内行 id 永远不变（结果乱序到达、列表重排、停止补「已取消」都不会改 id），
     // 列表只做增量更新、不整表重建，滚动位置不会跳；换一批查询时 id 全变，不会复用上一批的行视图
@@ -70,61 +85,90 @@ final class WaiwangQueryEngine: ObservableObject {
     // MARK: - 结果分区
 
     var successResults: [WaiwangMailResult] {
-        // 成功界面每个单号只保留一条（真正查询成功的），本批重复过的打上"重复"标记
-        var list = results.filter { $0.status.isSuccess }
-        let dupNums = Set(results.filter { $0.status == .duplicate }.map(\.mailNum))
-        if !dupNums.isEmpty {
-            list = list.map { r in
-                var r = r
-                if dupNums.contains(r.mailNum) { r.isDuplicate = true }
-                return r
-            }
-        }
-        switch successSort {
-        case .original:      return list
-        case .traceCountAsc: return list.sorted { $0.traces.count < $1.traces.count }
-        case .traceCountDesc: return list.sorted { $0.traces.count > $1.traces.count }
-        }
+        ensurePartitions()
+        return cachedSuccess
     }
 
     var abnormalResults: [WaiwangMailResult] {
-        results.filter(\.isAbnormal)
+        ensurePartitions()
+        return cachedAbnormal
     }
 
     var failedResults: [WaiwangMailResult] {
-        let dupNums = Set(results.filter { $0.status == .duplicate }.map(\.mailNum))
-        guard !dupNums.isEmpty else { return results.filter { $0.status.isFailed } }
-        return results.filter { $0.status.isFailed }.map { r in
-            var r = r
-            if dupNums.contains(r.mailNum) { r.isDuplicate = true }
-            return r
-        }
+        ensurePartitions()
+        return cachedFailed
     }
 
     var duplicateResults: [WaiwangMailResult] {
-        results.filter { $0.status == .duplicate }
+        ensurePartitions()
+        return cachedDuplicate
     }
 
-    var successCount: Int { results.filter { $0.status.isSuccess }.count }
-    var abnormalCount: Int { abnormalResults.count }
-    var failedCount: Int { failedResults.count }
-    var duplicateCount: Int { duplicateResults.count }
+    var successCount: Int { ensurePartitions(); return cachedSuccessCount }
+    var abnormalCount: Int { ensurePartitions(); return cachedAbnormal.count }
+    var failedCount: Int { ensurePartitions(); return cachedFailed.count }
+    var duplicateCount: Int { ensurePartitions(); return cachedDuplicate.count }
 
     /// 可重查的单号：失败页里除"无物流信息"以外的（"已取消"要查，所以不排除）
     var requeryableNums: [String] {
-        var seen = Set<String>()
-        return results.filter { $0.status.isFailed && $0.error != "无物流信息" }.compactMap { r in
-            guard !seen.contains(r.mailNum) else { return nil }
-            seen.insert(r.mailNum)
-            return r.mailNum
-        }
+        ensurePartitions()
+        return cachedRequeryable
     }
 
     /// 能否发起二次查询。先判状态再算单号：查询/重查期间直接 false，
     /// 避免 body 每次刷新都去遍历几万条 results（性能）
     var canStartRequery: Bool {
         guard !isQuerying, !isRequerying else { return false }
-        return results.contains { $0.status.isFailed && $0.error != "无物流信息" }
+        ensurePartitions()
+        return cachedHasRequeryable
+    }
+
+    private func ensurePartitions() {
+        guard partitionsDirty else { return }
+        partitionsDirty = false
+        rebuildPartitions()
+    }
+
+    private func rebuildPartitions() {
+        // 成功界面每个单号只保留一条（真正查询成功的），本批重复过的打上"重复"标记
+        let dupNums = Set(results.filter { $0.status == .duplicate }.map(\.mailNum))
+
+        var success = results.filter { $0.status.isSuccess }
+        if !dupNums.isEmpty {
+            success = success.map { r in
+                var r = r
+                if dupNums.contains(r.mailNum) { r.isDuplicate = true }
+                return r
+            }
+        }
+        switch successSort {
+        case .original:       cachedSuccess = success
+        case .traceCountAsc:  cachedSuccess = success.sorted { $0.traces.count < $1.traces.count }
+        case .traceCountDesc: cachedSuccess = success.sorted { $0.traces.count > $1.traces.count }
+        }
+
+        var failed = results.filter { $0.status.isFailed }
+        if !dupNums.isEmpty {
+            failed = failed.map { r in
+                var r = r
+                if dupNums.contains(r.mailNum) { r.isDuplicate = true }
+                return r
+            }
+        }
+        cachedFailed = failed
+        cachedDuplicate = results.filter { $0.status == .duplicate }
+        cachedAbnormal = results.filter(\.isAbnormal)
+        cachedSuccessCount = results.filter { $0.status.isSuccess }.count
+
+        var seen = Set<String>()
+        var nums: [String] = []
+        for r in results where r.status.isFailed && r.error != "无物流信息" {
+            guard !seen.contains(r.mailNum) else { continue }
+            seen.insert(r.mailNum)
+            nums.append(r.mailNum)
+        }
+        cachedRequeryable = nums
+        cachedHasRequeryable = !nums.isEmpty
     }
 
     // MARK: - 首查

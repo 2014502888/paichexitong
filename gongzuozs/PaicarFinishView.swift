@@ -171,7 +171,7 @@ struct PaicarFinishView: View {
                     PaicarToast(text: msg, dark: isDark)
                         .onAppear {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                                self.toastMsg = nil
+                                if self.toastMsg == msg { self.toastMsg = nil }
                             }
                         }
                 }
@@ -237,7 +237,7 @@ struct PaicarFinishView: View {
 
     private var imagesGrid: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-            ForEach(Array(draftImages.enumerated()), id: \.offset) { idx, d in
+            ForEach(draftImages) { d in
                 VStack(spacing: 2) {
                     if let img = UIImage(data: d.data) {
                         Image(uiImage: img)
@@ -248,7 +248,7 @@ struct PaicarFinishView: View {
                             .cornerRadius(4)
                     }
                     Button {
-                        if !d.uploaded {
+                        if !d.uploaded, let idx = draftImages.firstIndex(where: { $0.id == d.id }) {
                             draftImages.remove(at: idx)
                         }
                     } label: {
@@ -374,8 +374,8 @@ struct PaicarFinishView: View {
                 let fr = try await PaicarApi.finish(id: orderId, leaveTime: leaveTime,
                                                     finishDesc: finishDesc.trimmingCharacters(in: .whitespacesAndNewlines),
                                                     loadingNum: loadingNum)
-                saving = false
                 if fr.ok {
+                    // 成功时保持 saving=true 直到页面关闭，避免 1 秒关闭窗口内连点重复结单
                     PaicarFlags.finishedDirty = true
                     PaicarFlags.dispatchDirty = true
                     toastMsg = "结单成功"
@@ -385,6 +385,7 @@ struct PaicarFinishView: View {
                         presentationMode.wrappedValue.dismiss()
                     }
                 } else {
+                    saving = false
                     toastMsg = (fr.dataMap["msg"] as? String) ?? "结单失败"
                 }
             } catch PaicarError.authExpired {
@@ -398,6 +399,8 @@ struct PaicarFinishView: View {
 
     private func submitPhotosOnly() {
         if saving { return }
+        // 一张都没选就点保存会提示"照片已保存"但实际什么都没传，先拦住
+        if draftImages.isEmpty { toastMsg = "请先选择照片"; return }
         saving = true
         Task {
             do {
@@ -448,7 +451,7 @@ struct PaicarFinishView: View {
         var updated = draftImages
         for i in successIdx {
             let d = updated[i]
-            updated[i] = DraftImage(fileName: d.fileName, data: d.data, uploaded: true)
+            updated[i] = DraftImage(id: d.id, fileName: d.fileName, data: d.data, uploaded: true)
         }
         draftImages = updated
         if !failed.isEmpty {
@@ -465,10 +468,19 @@ struct PaicarFinishView: View {
     }
 }
 
-struct DraftImage {
+struct DraftImage: Identifiable {
+    /// 稳定 id：删除中间一张后，后面的格子不会因为下标前移而"错位显示/删错图"
+    let id: UUID
     let fileName: String
     let data: Data
     let uploaded: Bool
+
+    init(id: UUID = UUID(), fileName: String, data: Data, uploaded: Bool) {
+        self.id = id
+        self.fileName = fileName
+        self.data = data
+        self.uploaded = uploaded
+    }
 }
 
 // MARK: - 相册多选（PHPicker）
