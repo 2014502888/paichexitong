@@ -108,6 +108,11 @@ final class FullScreenBackDelegate: NSObject, UIGestureRecognizerDelegate {
         if FullScreenBack.blockPop { return false }
         // 只有导航栈多于一页才允许返回
         guard nav.viewControllers.count > 1 else { return false }
+        // 转场进行中不响应（参照 Telegram 移植版 FullScreenBackTweak）：
+        // 此时 UIKit 不允许再开一个 pop 转场，调私有方法也无效，明确拒绝比让它半启动安全
+        guard nav.transitionCoordinator == nil else { return false }
+        // 页面自己正在被 present / dismiss 的过程中不响应
+        guard !nav.isBeingPresented, !nav.isBeingDismissed else { return false }
         // 有 modal（sheet / 弹窗）在展示时不触发 pop 转场：
         // 两种转场叠加会把导航栈卡在中间态（导航栏空白、整页点不动）
         guard nav.presentedViewController == nil else { return false }
@@ -139,23 +144,38 @@ enum FullScreenBack {
         // 被禁用时再手动调 handleNavigationTransition: 会卡在转场中间态（导航栏空白、整页点不动）
         if !sys.isEnabled { sys.isEnabled = true }
         if nav.view.gestureRecognizers?.contains(where: { $0 is FullScreenPanGesture }) == true { return }
-        // KVC 拿到系统边缘返回手势的 target（_UINavigationInteractiveTransition），
-        // 全屏手势直接驱动它的 handleNavigationTransition:，复用系统原生 pop 动画。
-        // 关键：系统手势本身保持 enabled（不再 disableSystemPop），
-        // 让 _UINavigationInteractiveTransition 的内部状态正常，转场才能被完整收尾。
-        guard let targets = sys.value(forKey: "_targets") as? [NSObject],
-              let target = targets.first?.value(forKey: "_target") else { return }
         let sel = NSSelectorFromString("handleNavigationTransition:")
+        // KVC 拿到系统转场 target（_UINavigationInteractiveTransition），
+        // 全屏手势直接驱动它的 handleNavigationTransition:，复用系统原生 pop 动画。
+        // 找不到就安静返回，下一轮 install 再试（不在 UI 线程抛异常）
+        guard let target = transitionTarget(of: sys),
+              target.responds(to: sel) else { return }
         let g = FullScreenPanGesture(target: target, action: sel)
         g.delegate = FullScreenBackDelegate.shared
+        g.maximumNumberOfTouches = 1        // 双指滑动不触发返回
+        g.delaysTouchesBegan = false        // 不延迟子视图的触摸，点击手感不受影响
         g.addTarget(FBSHaptic.shared, action: #selector(FBSHaptic.track(_:)))
         nav.view.addGestureRecognizer(g)
+    }
+
+    /// 取系统转场 target（_UINavigationInteractiveTransition）。
+    /// 只对系统 interactivePopGestureRecognizer 做 KVC：它的 _targets/_target 结构稳定；
+    /// 不遍历 nav.view 的其他手势——Swift 接不住 KVC 的 undefined-key 异常，
+    /// 遇到没有该 ivar 的手势（如 ScrollView 的 pan）会直接崩。
+    private static func transitionTarget(of sys: UIGestureRecognizer) -> NSObject? {
+        guard let targets = sys.value(forKey: "_targets") as? [NSObject],
+              let wrapper = targets.first else { return nil }
+        if let t = wrapper.value(forKey: "_target") as? NSObject { return t }
+        if wrapper.responds(to: NSSelectorFromString("handleNavigationTransition:")) { return wrapper }
+        return nil
     }
 
     private static func walk(_ vc: UIViewController?) {
         guard let vc = vc else { return }
         if let n = vc as? UINavigationController { install(on: n) }
         for c in vc.children { walk(c) }
+        // 覆盖 sheet / 弹窗里的导航控制器（同 Tweak 的 FSBWalk）
+        walk(vc.presentedViewController)
     }
 
     /// 遍历所有窗口的所有导航控制器，全部装上全屏手势（幂等，可重复调用）
