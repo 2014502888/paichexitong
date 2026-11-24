@@ -48,6 +48,16 @@ final class DanhaoHistoryStore {
         save(list)
     }
 
+    /// 删除单条记录（只删历史，不动磁盘缓存图片：同一单号可能还被别的批次共用）
+    func delete(id: UUID) {
+        save(load().filter { $0.id != id })
+    }
+
+    /// 清空全部历史（调用方同时清掉磁盘缓存图片）
+    func clear() {
+        save([])
+    }
+
     private func save(_ list: [DanhaoHistoryEntry]) {
         guard let data = try? JSONEncoder().encode(list) else { return }
         try? data.write(to: fileURL, options: .atomic)
@@ -87,6 +97,13 @@ struct DanhaoHistoryView: View {
                                     .padding(.vertical, 2)
                                 }
                             )
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    confirmDelete(entry)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
                         }
                     }
                     .listStyle(.plain)
@@ -103,11 +120,12 @@ struct DanhaoHistoryView: View {
                     .foregroundColor(.blue)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("关闭") {
-                        presentationMode.wrappedValue.dismiss()
+                    Button("清空") {
+                        confirmClear()
                     }
                     .font(.body)
                     .foregroundColor(.blue)
+                    .disabled(entries.isEmpty)
                 }
             }
         }
@@ -125,6 +143,52 @@ struct DanhaoHistoryView: View {
                 )
             }
         }
+    }
+
+    // MARK: - 清空与删除（二次确认）
+
+    private func confirmClear() {
+        guard !entries.isEmpty else { return }
+        let alert = UIAlertController(
+            title: "清空单号条码历史",
+            message: "将删除全部 \(entries.count) 条记录，并同时删除本地缓存的条码图片，清空后不可恢复。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "清空", style: .destructive) { _ in
+            DanhaoHistoryStore.shared.clear()
+            DanhaoImageCache.shared.clearAll()
+            entries = []
+        })
+        presentTopAlert(alert)
+    }
+
+    private func confirmDelete(_ entry: DanhaoHistoryEntry) {
+        let timeText = Self.dateFormatter.string(from: entry.date)
+        let count = entry.codes.count
+        // 等左滑菜单收起后再弹确认，避免手势和弹窗同时进行
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            let alert = UIAlertController(
+                title: "删除这条记录？",
+                message: "\(timeText) · \(count) 条",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+            alert.addAction(UIAlertAction(title: "删除", style: .destructive) { _ in
+                DanhaoHistoryStore.shared.delete(id: entry.id)
+                entries.removeAll { $0.id == entry.id }
+            })
+            self.presentTopAlert(alert)
+        }
+    }
+
+    /// 二次确认走 UIKit 弹窗：跟随系统浅色/深色，也避开 SwiftUI alert 与左滑手势打架
+    private func presentTopAlert(_ alert: UIAlertController) {
+        guard let host = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first?.windows.first?.rootViewController else { return }
+        var top = host
+        while let presented = top.presentedViewController { top = presented }
+        top.present(alert, animated: true)
     }
 
     private static let dateFormatter: DateFormatter = {

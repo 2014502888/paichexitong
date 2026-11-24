@@ -464,7 +464,6 @@ struct DanhaoBarcodeDetailView: View {
     @State private var dragOffset: CGFloat = 0
     @State private var animating = false
     @State private var cacheVersion = 0
-    @State private var allowsFullRender = false
     @Environment(\.presentationMode) private var presentationMode
 
     init(codes: [String], startIndex: Int) {
@@ -491,13 +490,18 @@ struct DanhaoBarcodeDetailView: View {
                     .padding(.vertical, 10)
 
                 ZStack {
-                    HStack(spacing: 0) {
-                        page(codes[previousIndex], width: width, isActive: false)
-                        page(codes[current], width: width, isActive: true)
-                        page(codes[nextIndex], width: width, isActive: false)
+                    // 三页各自布局在屏幕容器内、只做绘制位移。
+                    // 旧写法把三页塞进 3 倍宽 HStack 再整体 offset，下一页落在父容器外，
+                    // 拖动时 SwiftUI 常常不绘制它（表现就是一边滑出空白、另一边正常）。
+                    if codes.count > 1 {
+                        page(codes[previousIndex], width: width)
+                            .offset(x: -width + dragOffset)
+                        page(codes[nextIndex], width: width)
+                            .offset(x: width + dragOffset)
                     }
-                    .frame(width: width * 3, alignment: .leading)
-                    .offset(x: -width + dragOffset)
+                    // 当前页最后绘制，压在最上层
+                    page(codes[current], width: width)
+                        .offset(x: dragOffset)
                 }
                 .frame(width: width)
                 .frame(maxHeight: .infinity)
@@ -532,10 +536,6 @@ struct DanhaoBarcodeDetailView: View {
                 guard !animating, codes.count > 1 else {
                     dragOffset = 0
                     return
-                }
-                // 一旦开始拖动，三页全部允许同步渲染：避免跟手时看到灰色占位
-                if !allowsFullRender {
-                    allowsFullRender = true
                 }
                 // 只有横向位移占优时才跟手翻页，垂直下拉交给 sheet 关闭，避免抢掉下拉手势
                 dragOffset = abs(dx) > abs(dy) ? dx : 0
@@ -620,11 +620,11 @@ struct DanhaoBarcodeDetailView: View {
         }
     }
 
-    private func page(_ code: String, width: CGFloat, isActive: Bool) -> some View {
-        let allowRender = isActive || allowsFullRender
+    /// 三页常驻渲染：相邻页也提前出图，拖动时直接跟手，不会出现空白页
+    private func page(_ code: String, width: CGFloat) -> some View {
         return VStack(spacing: 16) {
-            barcodeCard(code, maxWidth: width - 40, allowRender: allowRender)
-            qrCard(code, sidePt: min(200, width - 100), allowRender: allowRender)
+            barcodeCard(code, maxWidth: width - 40)
+            qrCard(code, sidePt: min(200, width - 100))
         }
         .frame(width: width)
         .frame(maxHeight: .infinity, alignment: .center)
@@ -647,22 +647,17 @@ struct DanhaoBarcodeDetailView: View {
         )
     }
 
-    private func barcodeCard(_ code: String, maxWidth: CGFloat, allowRender: Bool) -> some View {
+    private func barcodeCard(_ code: String, maxWidth: CGFloat) -> some View {
         VStack(spacing: 10) {
             if let output = DanhaoBarcodeRenderer.code128(
                 code,
                 maxWidthPt: maxWidth,
-                heightPt: 96,
-                allowRender: allowRender
+                heightPt: 96
             ) {
                 Image(uiImage: output.image)
                     .interpolation(.none)
                     .resizable()
                     .frame(width: output.pointSize.width, height: output.pointSize.height)
-            } else if !allowRender {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color(.systemGray5))
-                    .frame(height: 96)
             } else {
                 Text("条形码生成失败")
                     .font(.subheadline)
@@ -680,17 +675,13 @@ struct DanhaoBarcodeDetailView: View {
         .cornerRadius(10)
     }
 
-    private func qrCard(_ code: String, sidePt: CGFloat, allowRender: Bool) -> some View {
+    private func qrCard(_ code: String, sidePt: CGFloat) -> some View {
         VStack(spacing: 10) {
-            if let output = DanhaoBarcodeRenderer.qr(code, sidePt: sidePt, allowRender: allowRender) {
+            if let output = DanhaoBarcodeRenderer.qr(code, sidePt: sidePt) {
                 Image(uiImage: output.image)
                     .interpolation(.none)
                     .resizable()
                     .frame(width: output.pointSize.width, height: output.pointSize.height)
-            } else if !allowRender {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color(.systemGray5))
-                    .frame(width: sidePt, height: sidePt)
             } else {
                 Text("二维码生成失败")
                     .font(.subheadline)

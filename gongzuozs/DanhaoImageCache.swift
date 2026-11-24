@@ -95,6 +95,27 @@ final class DanhaoImageCache {
         }
     }
 
+    // MARK: - 清空（历史页「清空」时调用）
+
+    /// 删除全部条码/二维码缓存图与 manifest，顺带清掉可能残留的 trash 目录。
+    /// 目录保留为空，后续现算时还能正常写回。
+    func clearAll() {
+        queue.async {
+            try? self.fm.removeItem(at: self.imageDir)
+            try? self.fm.createDirectory(at: self.imageDir, withIntermediateDirectories: true)
+            try? self.fm.removeItem(at: self.manifestURL)
+            self.removeTrashDirectories()
+        }
+    }
+
+    private func removeTrashDirectories() {
+        let parent = imageDir.deletingLastPathComponent()
+        guard let items = try? fm.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil) else { return }
+        for item in items where item.lastPathComponent.hasPrefix("DanhaoBarcodeImages_trash_") {
+            try? fm.removeItem(at: item)
+        }
+    }
+
     // MARK: - 跨天清理
 
     func cleanExpiredIfNeeded() {
