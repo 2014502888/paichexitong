@@ -38,6 +38,7 @@ struct GongzuozhushouMainView: View {
 
                             entryButton("外网查询", color: green) { WaiwangView() }
                             entryButton("内网查询", color: yellow) { NeiwangView() }
+                            entryButton("单号条码", color: tomato) { DanhaoBarcodeView() }
                             entryButton("网址助手", color: Color(red: 1.0, green: 0.43, blue: 0.25)) { WangzhizhushouView() }
                             entryButton("远程开机", color: purple) { YuanchengkaijiView() }
 
@@ -97,11 +98,12 @@ struct GongzuozhushouMainView: View {
         }
     }
 
-    // 胶囊五色：蓝-绿-黄-橙-紫（与安卓 Flutter 首页一致）
+    // 胶囊配色：蓝-绿-黄-番茄红-橙-紫（前五色与安卓 Flutter 首页一致）
     private var blue: Color { Color(red: 0.13, green: 0.59, blue: 0.95) }    // #2196F3
     private var green: Color { Color(red: 0.30, green: 0.69, blue: 0.31) }   // #4CAF50
     private var yellow: Color { Color(red: 0.98, green: 0.66, blue: 0.15) }  // #F9A825
     private var purple: Color { Color(red: 0.61, green: 0.15, blue: 0.69) }  // #9C27B0
+    private var tomato: Color { Color(red: 1.0, green: 0.39, blue: 0.28) }   // #FF6347 单号条码
 
     private func entryButton<D: View>(_ title: String, color: Color, @ViewBuilder destination: @escaping () -> D) -> some View {
         NavigationLink(destination: destination(), label: {
