@@ -70,6 +70,7 @@ struct DanhaoHistoryView: View {
 
     @Environment(\.presentationMode) private var presentationMode
     @State private var entries: [DanhaoHistoryEntry] = []
+    @State private var detailEntry: DanhaoHistoryEntry?
 
     var body: some View {
         NavigationView {
@@ -82,21 +83,22 @@ struct DanhaoHistoryView: View {
                 } else {
                     List {
                         ForEach(entries) { entry in
-                            NavigationLink(
-                                destination: DanhaoBarcodeDetailView(codes: entry.codes, startIndex: 0),
-                                label: {
-                                    HStack(spacing: 12) {
-                                        Text(Self.dateFormatter.string(from: entry.date))
-                                            .font(.system(size: 16))
-                                            .foregroundColor(.primary)
-                                        Spacer(minLength: 8)
-                                        Text("\(entry.codes.count) 条")
-                                            .font(.system(size: 15))
-                                            .foregroundColor(.secondary)
-                                    }
-                                    .padding(.vertical, 2)
+                            Button {
+                                detailEntry = entry
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(Self.dateFormatter.string(from: entry.date))
+                                        .font(.system(size: 16))
+                                        .foregroundColor(.primary)
+                                    Spacer(minLength: 8)
+                                    Text("\(entry.codes.count) 条")
+                                        .font(.system(size: 15))
+                                        .foregroundColor(.secondary)
                                 }
-                            )
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
                                     confirmDelete(entry)
@@ -130,6 +132,35 @@ struct DanhaoHistoryView: View {
             }
         }
         .navigationViewStyle(.stack)
+        // 详情改用 sheet 呈现：和外网历史一样，下拉关闭完全走系统手势
+        .sheet(item: $detailEntry) { entry in
+            NavigationView {
+                DanhaoBarcodeDetailView(codes: entry.codes, startIndex: 0)
+                    .navigationTitle("单号条码")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarLeading) {
+                            Button {
+                                detailEntry = nil
+                            } label: {
+                                Text("返回")
+                                    .font(.body)
+                                    .foregroundColor(.blue)
+                                    .frame(height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                        }
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("关闭") {
+                                detailEntry = nil
+                            }
+                            .font(.body)
+                            .foregroundColor(.blue)
+                        }
+                    }
+            }
+            .navigationViewStyle(.stack)
+        }
         .onAppear {
             entries = DanhaoHistoryStore.shared.load()
             DanhaoImageCache.shared.cleanExpiredIfNeeded()

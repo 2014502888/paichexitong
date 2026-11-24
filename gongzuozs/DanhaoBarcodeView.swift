@@ -464,7 +464,6 @@ struct DanhaoBarcodeDetailView: View {
     @State private var dragOffset: CGFloat = 0
     @State private var animating = false
     @State private var cacheVersion = 0
-    @Environment(\.presentationMode) private var presentationMode
 
     init(codes: [String], startIndex: Int) {
         self.codes = codes
@@ -507,7 +506,13 @@ struct DanhaoBarcodeDetailView: View {
                 .frame(maxHeight: .infinity)
                 .clipped()
                 .contentShape(Rectangle())
-                .simultaneousGesture(pageDrag(width: width))
+                // 左右翻页用 UISwipeGestureRecognizer 识别（离散手势，不抢系统 sheet 的纵向下拉）
+                .background(
+                    DanhaoSwipeInstaller(
+                        onSwipeLeft: { goToNext(width: width) },
+                        onSwipeRight: { goToPrevious(width: width) }
+                    )
+                )
                 .onAppear { prefetchNeighbors(width: width) }
                 .onChange(of: geo.size) { _ in prefetchNeighbors(width: geo.size.width) }
                 .onChange(of: current) { _ in prefetchNeighbors(width: width) }
@@ -528,47 +533,9 @@ struct DanhaoBarcodeDetailView: View {
         return (current + 1) % codes.count
     }
 
-    private func pageDrag(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                guard !animating, codes.count > 1 else {
-                    dragOffset = 0
-                    return
-                }
-                // 只有横向位移占优时才跟手翻页，垂直下拉交给 sheet 关闭，避免抢掉下拉手势
-                dragOffset = abs(dx) > abs(dy) ? dx : 0
-            }
-            .onEnded { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-
-                // 向下拖：系统 sheet 会自己下拉关闭；这里做兜底，防止内层手势抢掉系统手势
-                if dy > 100, abs(dy) > abs(dx) * 1.2 {
-                    withAnimation(.easeOut(duration: 0.18)) { dragOffset = 0 }
-                    presentationMode.wrappedValue.dismiss()
-                    return
-                }
-
-                guard !animating, codes.count > 1 else {
-                    withAnimation(.easeOut(duration: 0.18)) { dragOffset = 0 }
-                    return
-                }
-                let threshold: CGFloat = 60
-                if dx < -threshold {
-                    goToNext(width: width)
-                } else if dx > threshold {
-                    goToPrevious(width: width)
-                } else {
-                    withAnimation(.easeOut(duration: 0.18)) { dragOffset = 0 }
-                }
-            }
-    }
-
     private func goToNext(width: CGFloat) {
         let count = codes.count
-        guard count > 1 else { return }
+        guard count > 1, !animating else { return }
         animating = true
         withAnimation(.easeOut(duration: 0.24)) {
             dragOffset = -width
@@ -584,7 +551,7 @@ struct DanhaoBarcodeDetailView: View {
 
     private func goToPrevious(width: CGFloat) {
         let count = codes.count
-        guard count > 1 else { return }
+        guard count > 1, !animating else { return }
         animating = true
         withAnimation(.easeOut(duration: 0.24)) {
             dragOffset = width
@@ -697,6 +664,86 @@ struct DanhaoBarcodeDetailView: View {
         .frame(maxWidth: .infinity)
         .background(Color.white)
         .cornerRadius(10)
+    }
+}
+
+// MARK: - 左右滑识别（不抢系统下拉）
+
+/// 详情页左右翻页用离散的 UISwipeGestureRecognizer，而不是 DragGesture：
+/// DragGesture 会吃掉系统 sheet 的纵向下拉手势，swipe 只识别快速水平滑动，纵向手势留给系统，
+/// 下拉的跟手位移、缩放、背景渐暗、松手回弹全部由系统处理。
+struct DanhaoSwipeInstaller: UIViewControllerRepresentable {
+
+    let onSwipeLeft: () -> Void
+    let onSwipeRight: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let vc = InstallerViewController()
+        vc.coordinator = context.coordinator
+        vc.view.backgroundColor = .clear
+        vc.view.isUserInteractionEnabled = false
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class InstallerViewController: UIViewController {
+        weak var coordinator: Coordinator?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            // 沿 parent 链取最外层容器视图：手势覆盖整页，同时不拦截按钮点击
+            var hostVC: UIViewController? = parent
+            while let next = hostVC?.parent { hostVC = next }
+            if let host = hostVC?.view {
+                coordinator?.install(on: host)
+            }
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            coordinator?.uninstall()
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: DanhaoSwipeInstaller
+        private weak var host: UIView?
+        private var leftGesture: UISwipeGestureRecognizer?
+        private var rightGesture: UISwipeGestureRecognizer?
+
+        init(_ parent: DanhaoSwipeInstaller) {
+            self.parent = parent
+        }
+
+        func install(on view: UIView) {
+            if host === view, leftGesture != nil { return }
+            uninstall()
+            let left = UISwipeGestureRecognizer(target: self, action: #selector(handleLeft))
+            left.direction = .left
+            let right = UISwipeGestureRecognizer(target: self, action: #selector(handleRight))
+            right.direction = .right
+            view.addGestureRecognizer(left)
+            view.addGestureRecognizer(right)
+            host = view
+            leftGesture = left
+            rightGesture = right
+        }
+
+        func uninstall() {
+            if let left = leftGesture, let view = left.view { view.removeGestureRecognizer(left) }
+            if let right = rightGesture, let view = right.view { view.removeGestureRecognizer(right) }
+            leftGesture = nil
+            rightGesture = nil
+            host = nil
+        }
+
+        @objc private func handleLeft() { parent.onSwipeLeft() }
+        @objc private func handleRight() { parent.onSwipeRight() }
     }
 }
 
