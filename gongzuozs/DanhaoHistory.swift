@@ -94,6 +94,13 @@ struct DanhaoHistoryView: View {
             .navigationTitle("单号条码历史")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("返回") {
+                        presentationMode.wrappedValue.dismiss()
+                    }
+                    .font(.body)
+                    .foregroundColor(.blue)
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") {
                         presentationMode.wrappedValue.dismiss()

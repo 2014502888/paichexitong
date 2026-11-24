@@ -10,6 +10,7 @@ struct DanhaoBarcodeView: View {
     @Environment(\.presentationMode) private var presentationMode
 
     @State private var inputText = ""
+    @State private var generatedText = ""
     @State private var codes: [String] = []
     @State private var skippedCount = 0
     @State private var toast: String?
@@ -152,8 +153,12 @@ struct DanhaoBarcodeView: View {
             .frame(height: 200)
 
             HStack(spacing: 6) {
-                if codes.isEmpty {
-                    Text("单号（每行一个，13 位，9/8/1 开头）")
+                if showsInputHint {
+                    if inputIsEmpty {
+                        Text("单号（每行一个，13 位，9/8/1 开头）")
+                    } else {
+                        Text(inputHint)
+                    }
                 } else {
                     Text("已生成 \(codes.count) 个")
                     if skippedCount > 0 {
@@ -162,7 +167,7 @@ struct DanhaoBarcodeView: View {
                 }
             }
             .font(.subheadline)
-            .foregroundColor(.secondary)
+            .foregroundColor(inputHintIsWarning && showsInputHint && !inputIsEmpty ? .orange : .secondary)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
 
@@ -194,11 +199,11 @@ struct DanhaoBarcodeView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(hasInput ? Color.blue : Color.gray.opacity(0.35))
-                    .foregroundColor(hasInput ? .white : .gray)
+                    .background(liveValidCount > 0 ? Color.blue : Color.gray.opacity(0.35))
+                    .foregroundColor(liveValidCount > 0 ? .white : .gray)
                     .cornerRadius(10)
             }
-            .disabled(!hasInput)
+            .disabled(liveValidCount == 0)
             .padding(.horizontal, 34)
         }
         .padding(.horizontal)
@@ -297,8 +302,45 @@ struct DanhaoBarcodeView: View {
 
     // MARK: - 状态与交互
 
-    private var hasInput: Bool {
-        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var inputIsEmpty: Bool {
+        inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 实时统计输入框里的有效单号与格式不符行数（不点生成也能看到准备情况）
+    private var liveStats: (valid: Int, skipped: Int) {
+        var valid = 0
+        var skipped = 0
+        for rawLine in inputText.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            if isValidDanhao(line) {
+                valid += 1
+            } else {
+                skipped += 1
+            }
+        }
+        return (valid, skipped)
+    }
+
+    private var liveValidCount: Int { liveStats.valid }
+
+    /// codes 非空且输入框没被改过 → 显示「已生成」；输入一改就回到「准备生成」提示
+    private var showsInputHint: Bool {
+        codes.isEmpty || inputText != generatedText
+    }
+
+    private var inputHintIsWarning: Bool {
+        liveStats.valid == 0 && liveStats.skipped > 0
+    }
+
+    private var inputHint: String {
+        let stats = liveStats
+        if stats.valid > 0 {
+            return stats.skipped > 0
+                ? "\(stats.valid) 个有效单号准备生成，\(stats.skipped) 个格式不对"
+                : "\(stats.valid) 个有效单号准备生成"
+        }
+        return "\(stats.skipped) 个格式不对"
     }
 
     private func isValidDanhao(_ text: String) -> Bool {
@@ -330,17 +372,10 @@ struct DanhaoBarcodeView: View {
             codes = valid
             skippedCount = skipped
         }
+        generatedText = inputText
 
         if !valid.isEmpty {
             DanhaoHistoryStore.shared.add(codes: valid)
-        }
-
-        if valid.isEmpty {
-            showToast(skipped > 0 ? "没有有效单号（\(skipped) 行格式不符）" : "请先粘贴单号")
-        } else if skipped > 0 {
-            showToast("已生成 \(valid.count) 个，跳过 \(skipped) 行格式不符")
-        } else {
-            showToast("已生成 \(valid.count) 个")
         }
     }
 
@@ -417,6 +452,7 @@ struct DanhaoBarcodeDetailView: View {
     @State private var baseScale: CGFloat = 1
     @State private var dragOffset: CGFloat = 0
     @State private var animating = false
+    @State private var cacheVersion = 0
     @Environment(\.presentationMode) private var presentationMode
 
     init(codes: [String], startIndex: Int) {
@@ -435,6 +471,7 @@ struct DanhaoBarcodeDetailView: View {
             } else {
                 GeometryReader { geo in
                     let width = geo.size.width
+                    let _ = cacheVersion
             VStack(spacing: 0) {
                 Text("第 \(current + 1)/\(codes.count) 个")
                     .font(.headline)
@@ -443,9 +480,9 @@ struct DanhaoBarcodeDetailView: View {
 
                 ZStack {
                     HStack(spacing: 0) {
-                        page(codes[previousIndex], width: width)
-                        page(codes[current], width: width)
-                        page(codes[nextIndex], width: width)
+                        page(codes[previousIndex], width: width, isActive: false)
+                        page(codes[current], width: width, isActive: true)
+                        page(codes[nextIndex], width: width, isActive: false)
                     }
                     .frame(width: width * 3, alignment: .leading)
                     .offset(x: -width + dragOffset)
@@ -455,6 +492,8 @@ struct DanhaoBarcodeDetailView: View {
                 .clipped()
                 .contentShape(Rectangle())
                 .simultaneousGesture(pageDrag(width: width))
+                .onAppear { prefetchNeighbors(width: width) }
+                .onChange(of: current) { _ in prefetchNeighbors(width: width) }
             }
                 }
             }
@@ -542,10 +581,32 @@ struct DanhaoBarcodeDetailView: View {
         }
     }
 
-    private func page(_ code: String, width: CGFloat) -> some View {
+    /// 左右相邻页的图放后台预生成：滑过去时直接命中缓存，主线程只画当前页
+    private func prefetchNeighbors(width: CGFloat) {
+        guard width > 1, codes.count > 1 else { return }
+        let barcodeWidth = width - 40
+        let qrSide = min(200, width - 100)
+        let scale = UIScreen.main.scale
+        let prev = codes[previousIndex]
+        let next = codes[nextIndex]
+        let token = cacheVersion
+        DispatchQueue.global(qos: .utility).async {
+            _ = DanhaoBarcodeRenderer.code128(prev, maxWidthPt: barcodeWidth, heightPt: 96, displayScale: scale)
+            _ = DanhaoBarcodeRenderer.qr(prev, sidePt: qrSide, displayScale: scale)
+            _ = DanhaoBarcodeRenderer.code128(next, maxWidthPt: barcodeWidth, heightPt: 96, displayScale: scale)
+            _ = DanhaoBarcodeRenderer.qr(next, sidePt: qrSide, displayScale: scale)
+            DispatchQueue.main.async {
+                if cacheVersion == token {
+                    cacheVersion += 1
+                }
+            }
+        }
+    }
+
+    private func page(_ code: String, width: CGFloat, isActive: Bool) -> some View {
         VStack(spacing: 16) {
-            barcodeCard(code, maxWidth: width - 40)
-            qrCard(code, sidePt: min(200, width - 100))
+            barcodeCard(code, maxWidth: width - 40, allowRender: isActive)
+            qrCard(code, sidePt: min(200, width - 100), allowRender: isActive)
         }
         .frame(width: width)
         .frame(maxHeight: .infinity, alignment: .center)
@@ -568,13 +629,22 @@ struct DanhaoBarcodeDetailView: View {
         )
     }
 
-    private func barcodeCard(_ code: String, maxWidth: CGFloat) -> some View {
+    private func barcodeCard(_ code: String, maxWidth: CGFloat, allowRender: Bool) -> some View {
         VStack(spacing: 10) {
-            if let output = DanhaoBarcodeRenderer.code128(code, maxWidthPt: maxWidth, heightPt: 96) {
+            if let output = DanhaoBarcodeRenderer.code128(
+                code,
+                maxWidthPt: maxWidth,
+                heightPt: 96,
+                allowRender: allowRender
+            ) {
                 Image(uiImage: output.image)
                     .interpolation(.none)
                     .resizable()
                     .frame(width: output.pointSize.width, height: output.pointSize.height)
+            } else if !allowRender {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color(.systemGray5))
+                    .frame(height: 96)
             } else {
                 Text("条形码生成失败")
                     .font(.subheadline)
@@ -592,13 +662,17 @@ struct DanhaoBarcodeDetailView: View {
         .cornerRadius(10)
     }
 
-    private func qrCard(_ code: String, sidePt: CGFloat) -> some View {
+    private func qrCard(_ code: String, sidePt: CGFloat, allowRender: Bool) -> some View {
         VStack(spacing: 10) {
-            if let output = DanhaoBarcodeRenderer.qr(code, sidePt: sidePt) {
+            if let output = DanhaoBarcodeRenderer.qr(code, sidePt: sidePt, allowRender: allowRender) {
                 Image(uiImage: output.image)
                     .interpolation(.none)
                     .resizable()
                     .frame(width: output.pointSize.width, height: output.pointSize.height)
+            } else if !allowRender {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color(.systemGray5))
+                    .frame(width: sidePt, height: sidePt)
             } else {
                 Text("二维码生成失败")
                     .font(.subheadline)
@@ -629,6 +703,12 @@ enum DanhaoSharePresenter {
             top = presented
         }
         let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        // 分享结束（成功或取消）都删掉临时 PDF，做到零残留；延后一点等接收方读完
+        activity.completionHandler = { _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
         if let popover = activity.popoverPresentationController {
             popover.sourceView = top.view
             popover.sourceRect = CGRect(
@@ -658,7 +738,7 @@ enum DanhaoExporter {
 
         let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)
         let columns = 3
-        let rows = 7
+        let rows = 6
         let perPage = columns * rows
         let pageCount = Int(ceil(Double(codes.count) / Double(perPage)))
 
@@ -691,6 +771,8 @@ enum DanhaoExporter {
                     let y = top + CGFloat(row) * labelH
                     drawLabel(
                         code: codes[index],
+                        index: index + 1,
+                        total: codes.count,
                         in: CGRect(x: x, y: y, width: labelW, height: labelH - 2)
                     )
                 }
@@ -698,8 +780,8 @@ enum DanhaoExporter {
         }
 
         let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd_HHmm"
-        let name = "单号条码_\(formatter.string(from: Date())).pdf"
+        formatter.dateFormat = "yyyy年MM月dd号HH点mm分"
+        let name = "\(codes.count)个生成条码\(formatter.string(from: Date())).pdf"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
             try data.write(to: url, options: .atomic)
@@ -709,50 +791,73 @@ enum DanhaoExporter {
         }
     }
 
-    private static func drawLabel(code: String, in rect: CGRect) {
+    /// 单个标签：条码 → 单号 → 二维码 → 第 i/N 个，全部同一条竖中线上
+    private static func drawLabel(code: String, index: Int, total: Int, in rect: CGRect) {
         let border = UIBezierPath(rect: rect)
         UIColor(white: 0.82, alpha: 1).setStroke()
         border.lineWidth = 0.5
         border.stroke()
 
-        let barcodeWidth = rect.width - 12
+        let content = CGRect(x: rect.minX + 6, y: rect.minY, width: rect.width - 12, height: rect.height)
+
+        // 1. 条形码（最上，以条码自身宽度居中）
         if let barcode = DanhaoBarcodeRenderer.code128(
             code,
-            maxWidthPt: barcodeWidth,
-            heightPt: 32,
+            maxWidthPt: content.width,
+            heightPt: 28,
             displayScale: 4.0
         ) {
             barcode.image.draw(
                 in: CGRect(
-                    x: rect.minX + 6,
-                    y: rect.minY + 6,
+                    x: content.minX + (content.width - barcode.pointSize.width) / 2,
+                    y: rect.minY + 4,
                     width: barcode.pointSize.width,
                     height: barcode.pointSize.height
                 )
             )
         }
 
-        if let qr = DanhaoBarcodeRenderer.qr(code, sidePt: 38, displayScale: 4.0) {
+        // 2. 单号（条码下方，以条码宽度为基准居中）
+        let codeAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedSystemFont(ofSize: 9, weight: .medium),
+            .foregroundColor: UIColor.black
+        ]
+        drawCentered(code, in: content, y: rect.minY + 36, attrs: codeAttrs)
+
+        // 3. 二维码（单号下方，居中）
+        if let qr = DanhaoBarcodeRenderer.qr(code, sidePt: 40, displayScale: 4.0) {
             qr.image.draw(
                 in: CGRect(
-                    x: rect.minX + 6,
-                    y: rect.minY + 46,
+                    x: content.minX + (content.width - qr.pointSize.width) / 2,
+                    y: rect.minY + 49,
                     width: qr.pointSize.width,
                     height: qr.pointSize.height
                 )
             )
         }
 
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedSystemFont(ofSize: 8, weight: .medium),
-            .foregroundColor: UIColor.black
+        // 4. 第 i/N 个（最下，居中）
+        let indexAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 7, weight: .regular),
+            .foregroundColor: UIColor.darkGray
         ]
-        (code as NSString).draw(at: CGPoint(x: rect.minX + 56, y: rect.minY + 60), withAttributes: attrs)
+        drawCentered("第\(index)/\(total)个", in: content, y: rect.minY + 108, attrs: indexAttrs)
     }
 
-    /// 每个单号一张 1200×700 白底图：条码在上、二维码和单号文字在下。
-    static func pngData(for code: String) -> Data? {
-        let size = CGSize(width: 1200, height: 700)
+    private static func drawCentered(
+        _ text: String,
+        in rect: CGRect,
+        y: CGFloat,
+        attrs: [NSAttributedString.Key: Any]
+    ) {
+        let textSize = (text as NSString).size(withAttributes: attrs)
+        let x = rect.minX + (rect.width - textSize.width) / 2
+        (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+    }
+
+    /// 每个单号一张 1200×900 白底图：条码 → 单号 → 二维码 → 第 i/N 个，全部同一条竖中线上
+    static func pngData(for code: String, index: Int, total: Int) -> Data? {
+        let size = CGSize(width: 1200, height: 900)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true
@@ -761,38 +866,48 @@ enum DanhaoExporter {
             UIColor.white.setFill()
             context.fill(CGRect(origin: .zero, size: size))
 
+            // 1. 条形码（最上，以条码自身宽度居中）
             if let barcode = DanhaoBarcodeRenderer.code128(
                 code,
                 maxWidthPt: 1080,
-                heightPt: 210,
+                heightPt: 200,
                 displayScale: 1
             ) {
                 barcode.image.draw(
                     in: CGRect(
                         x: (size.width - barcode.pointSize.width) / 2,
-                        y: 56,
+                        y: 60,
                         width: barcode.pointSize.width,
                         height: barcode.pointSize.height
                     )
                 )
             }
 
-            if let qr = DanhaoBarcodeRenderer.qr(code, sidePt: 230, displayScale: 1) {
+            // 2. 单号（条码下方，以条码宽度为基准居中）
+            let codeAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedSystemFont(ofSize: 68, weight: .semibold),
+                .foregroundColor: UIColor.black
+            ]
+            drawCentered(code, in: CGRect(origin: .zero, size: size), y: 300, attrs: codeAttrs)
+
+            // 3. 二维码（单号下方，居中）
+            if let qr = DanhaoBarcodeRenderer.qr(code, sidePt: 240, displayScale: 1) {
                 qr.image.draw(
                     in: CGRect(
-                        x: 90,
-                        y: 330,
+                        x: (size.width - qr.pointSize.width) / 2,
+                        y: 415,
                         width: qr.pointSize.width,
                         height: qr.pointSize.height
                     )
                 )
             }
 
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.monospacedSystemFont(ofSize: 54, weight: .semibold),
-                .foregroundColor: UIColor.black
+            // 4. 第 i/N 个（最下，居中）
+            let indexAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 52, weight: .regular),
+                .foregroundColor: UIColor.darkGray
             ]
-            (code as NSString).draw(at: CGPoint(x: 400, y: 420), withAttributes: attrs)
+            drawCentered("第\(index)/\(total)个", in: CGRect(origin: .zero, size: size), y: 770, attrs: indexAttrs)
         }
         return image.pngData()
     }
@@ -812,8 +927,8 @@ enum DanhaoExporter {
 
             var payloads: [Data] = []
             payloads.reserveCapacity(codes.count)
-            for code in codes {
-                if let data = pngData(for: code) {
+            for (offset, code) in codes.enumerated() {
+                if let data = pngData(for: code, index: offset + 1, total: codes.count) {
                     payloads.append(data)
                 }
             }
@@ -860,13 +975,15 @@ enum DanhaoBarcodeRenderer {
         _ text: String,
         maxWidthPt: CGFloat,
         heightPt: CGFloat,
-        displayScale: CGFloat? = nil
+        displayScale: CGFloat? = nil,
+        allowRender: Bool = true
     ) -> Output? {
         let scale = displayScale ?? UIScreen.main.scale
         let key = "c128|\(text)|\(Int(maxWidthPt.rounded()))|\(Int(heightPt.rounded()))|\(Int(scale.rounded()))" as NSString
         if let cached = cache.object(forKey: key) {
             return Output(image: cached)
         }
+        guard allowRender else { return nil }
         guard let filter = CIFilter(name: "CICode128BarcodeGenerator"),
               let data = text.data(using: .ascii) else { return nil }
         filter.setValue(data, forKey: "inputMessage")
@@ -898,13 +1015,15 @@ enum DanhaoBarcodeRenderer {
     static func qr(
         _ text: String,
         sidePt: CGFloat,
-        displayScale: CGFloat? = nil
+        displayScale: CGFloat? = nil,
+        allowRender: Bool = true
     ) -> Output? {
         let scale = displayScale ?? UIScreen.main.scale
         let key = "qr|\(text)|\(Int(sidePt.rounded()))|\(Int(scale.rounded()))" as NSString
         if let cached = cache.object(forKey: key) {
             return Output(image: cached)
         }
+        guard allowRender else { return nil }
         guard let filter = CIFilter(name: "CIQRCodeGenerator"),
               let data = text.data(using: .utf8) else { return nil }
         filter.setValue(data, forKey: "inputMessage")
