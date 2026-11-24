@@ -453,6 +453,7 @@ struct DanhaoBarcodeDetailView: View {
     @State private var dragOffset: CGFloat = 0
     @State private var animating = false
     @State private var cacheVersion = 0
+    @State private var allowsFullRender = false
     @Environment(\.presentationMode) private var presentationMode
 
     init(codes: [String], startIndex: Int) {
@@ -493,6 +494,7 @@ struct DanhaoBarcodeDetailView: View {
                 .contentShape(Rectangle())
                 .simultaneousGesture(pageDrag(width: width))
                 .onAppear { prefetchNeighbors(width: width) }
+                .onChange(of: geo.size) { _ in prefetchNeighbors(width: geo.size.width) }
                 .onChange(of: current) { _ in prefetchNeighbors(width: width) }
             }
                 }
@@ -519,6 +521,10 @@ struct DanhaoBarcodeDetailView: View {
                 guard !animating, codes.count > 1 else {
                     dragOffset = 0
                     return
+                }
+                // 一旦开始拖动，三页全部允许同步渲染：避免跟手时看到灰色占位
+                if !allowsFullRender {
+                    allowsFullRender = true
                 }
                 // 只有横向位移占优时才跟手翻页，垂直下拉交给 sheet 关闭，避免抢掉下拉手势
                 dragOffset = abs(dx) > abs(dy) ? dx : 0
@@ -590,7 +596,7 @@ struct DanhaoBarcodeDetailView: View {
         let prev = codes[previousIndex]
         let next = codes[nextIndex]
         let token = cacheVersion
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInitiated).async {
             _ = DanhaoBarcodeRenderer.code128(prev, maxWidthPt: barcodeWidth, heightPt: 96, displayScale: scale)
             _ = DanhaoBarcodeRenderer.qr(prev, sidePt: qrSide, displayScale: scale)
             _ = DanhaoBarcodeRenderer.code128(next, maxWidthPt: barcodeWidth, heightPt: 96, displayScale: scale)
@@ -604,9 +610,10 @@ struct DanhaoBarcodeDetailView: View {
     }
 
     private func page(_ code: String, width: CGFloat, isActive: Bool) -> some View {
-        VStack(spacing: 16) {
-            barcodeCard(code, maxWidth: width - 40, allowRender: isActive)
-            qrCard(code, sidePt: min(200, width - 100), allowRender: isActive)
+        let allowRender = isActive || allowsFullRender
+        return VStack(spacing: 16) {
+            barcodeCard(code, maxWidth: width - 40, allowRender: allowRender)
+            qrCard(code, sidePt: min(200, width - 100), allowRender: allowRender)
         }
         .frame(width: width)
         .frame(maxHeight: .infinity, alignment: .center)
