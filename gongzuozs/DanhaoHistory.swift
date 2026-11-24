@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - 历史记录（时间 + N 条，点击进详情）
 
@@ -113,6 +114,16 @@ struct DanhaoHistoryView: View {
         .navigationViewStyle(.stack)
         .onAppear {
             entries = DanhaoHistoryStore.shared.load()
+            DanhaoImageCache.shared.cleanExpiredIfNeeded()
+            if let first = entries.first {
+                let width = UIScreen.main.bounds.width
+                DanhaoImageCache.shared.prepare(
+                    codes: first.codes,
+                    barcodeWidth: width - 40,
+                    qrSide: min(200, width - 100),
+                    scale: UIScreen.main.scale
+                )
+            }
         }
     }
 

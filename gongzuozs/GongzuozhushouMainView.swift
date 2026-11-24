@@ -58,6 +58,7 @@ struct GongzuozhushouMainView: View {
         // 不在此挂 SwiftUI alert。
         .onAppear {
             FullScreenBack.install()
+            DanhaoImageCache.shared.cleanExpiredIfNeeded()
             UIScrollView.appearance().backgroundColor = .clear
             let navBar = UINavigationBar.appearance()
             navBar.setBackgroundImage(UIImage(), for: .default)

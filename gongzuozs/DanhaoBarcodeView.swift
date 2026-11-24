@@ -42,7 +42,10 @@ struct DanhaoBarcodeView: View {
         .navigationBarBackButtonHidden(true)
         .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
         .ignoresSafeArea(.keyboard)
-        .onAppear { FullScreenBack.install() }
+        .onAppear {
+            FullScreenBack.install()
+            DanhaoImageCache.shared.cleanExpiredIfNeeded()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }
@@ -376,6 +379,14 @@ struct DanhaoBarcodeView: View {
 
         if !valid.isEmpty {
             DanhaoHistoryStore.shared.add(codes: valid)
+
+            let width = UIScreen.main.bounds.width
+            DanhaoImageCache.shared.prepare(
+                codes: valid,
+                barcodeWidth: width - 40,
+                qrSide: min(200, width - 100),
+                scale: UIScreen.main.scale
+            )
         }
     }
 
@@ -983,13 +994,26 @@ enum DanhaoBarcodeRenderer {
         maxWidthPt: CGFloat,
         heightPt: CGFloat,
         displayScale: CGFloat? = nil,
-        allowRender: Bool = true
+        allowRender: Bool = true,
+        persistToDisk: Bool = true
     ) -> Output? {
         let scale = displayScale ?? UIScreen.main.scale
         let key = "c128|\(text)|\(Int(maxWidthPt.rounded()))|\(Int(heightPt.rounded()))|\(Int(scale.rounded()))" as NSString
         if let cached = cache.object(forKey: key) {
             return Output(image: cached)
         }
+
+        let diskKey = DanhaoImageCache.barcodeKey(
+            code: text,
+            maxWidthPt: maxWidthPt,
+            heightPt: heightPt,
+            scale: scale
+        )
+        if let diskImage = DanhaoImageCache.shared.loadImage(key: diskKey, scale: scale) {
+            cache.setObject(diskImage, forKey: key)
+            return Output(image: diskImage)
+        }
+
         guard allowRender else { return nil }
         guard let filter = CIFilter(name: "CICode128BarcodeGenerator"),
               let data = text.data(using: .ascii) else { return nil }
@@ -1014,6 +1038,9 @@ enum DanhaoBarcodeRenderer {
             scale: scale
         )
         cache.setObject(image, forKey: key)
+        if persistToDisk {
+            DanhaoImageCache.shared.saveImage(image, key: diskKey)
+        }
         return Output(image: image)
     }
 
@@ -1023,13 +1050,21 @@ enum DanhaoBarcodeRenderer {
         _ text: String,
         sidePt: CGFloat,
         displayScale: CGFloat? = nil,
-        allowRender: Bool = true
+        allowRender: Bool = true,
+        persistToDisk: Bool = true
     ) -> Output? {
         let scale = displayScale ?? UIScreen.main.scale
         let key = "qr|\(text)|\(Int(sidePt.rounded()))|\(Int(scale.rounded()))" as NSString
         if let cached = cache.object(forKey: key) {
             return Output(image: cached)
         }
+
+        let diskKey = DanhaoImageCache.qrKey(code: text, sidePt: sidePt, scale: scale)
+        if let diskImage = DanhaoImageCache.shared.loadImage(key: diskKey, scale: scale) {
+            cache.setObject(diskImage, forKey: key)
+            return Output(image: diskImage)
+        }
+
         guard allowRender else { return nil }
         guard let filter = CIFilter(name: "CIQRCodeGenerator"),
               let data = text.data(using: .utf8) else { return nil }
@@ -1053,6 +1088,9 @@ enum DanhaoBarcodeRenderer {
             scale: scale
         )
         cache.setObject(image, forKey: key)
+        if persistToDisk {
+            DanhaoImageCache.shared.saveImage(image, key: diskKey)
+        }
         return Output(image: image)
     }
 
