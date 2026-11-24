@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 // MARK: - 历史记录（时间 + N 条，点击进详情）
 

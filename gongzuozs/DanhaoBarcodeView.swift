@@ -110,10 +110,10 @@ struct DanhaoBarcodeView: View {
                                 Button {
                                     activeSheet = nil
                                 } label: {
-                                    Image(systemName: "chevron.left")
+                                    Text("返回")
                                         .font(.body)
                                         .foregroundColor(.blue)
-                                        .frame(width: 28, height: 28)
+                                        .frame(height: 28)
                                         .contentShape(Rectangle())
                                 }
                             }
