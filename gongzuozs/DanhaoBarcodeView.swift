@@ -106,6 +106,17 @@ struct DanhaoBarcodeView: View {
                         .navigationTitle("单号条码")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
+                            ToolbarItem(placement: .navigationBarLeading) {
+                                Button {
+                                    activeSheet = nil
+                                } label: {
+                                    Image(systemName: "chevron.left")
+                                        .font(.body)
+                                        .foregroundColor(.blue)
+                                        .frame(width: 28, height: 28)
+                                        .contentShape(Rectangle())
+                                }
+                            }
                             ToolbarItem(placement: .navigationBarTrailing) {
                                 Button("关闭") {
                                     activeSheet = nil
@@ -406,6 +417,7 @@ struct DanhaoBarcodeDetailView: View {
     @State private var baseScale: CGFloat = 1
     @State private var dragOffset: CGFloat = 0
     @State private var animating = false
+    @Environment(\.presentationMode) private var presentationMode
 
     init(codes: [String], startIndex: Int) {
         self.codes = codes
@@ -442,7 +454,7 @@ struct DanhaoBarcodeDetailView: View {
                 .frame(maxHeight: .infinity)
                 .clipped()
                 .contentShape(Rectangle())
-                .gesture(pageDrag(width: width))
+                .simultaneousGesture(pageDrag(width: width))
             }
                 }
             }
@@ -463,18 +475,34 @@ struct DanhaoBarcodeDetailView: View {
     private func pageDrag(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { value in
-                guard !animating, codes.count > 1 else { return }
-                dragOffset = value.translation.width
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard !animating, codes.count > 1 else {
+                    dragOffset = 0
+                    return
+                }
+                // 只有横向位移占优时才跟手翻页，垂直下拉交给 sheet 关闭，避免抢掉下拉手势
+                dragOffset = abs(dx) > abs(dy) ? dx : 0
             }
             .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+
+                // 向下拖：系统 sheet 会自己下拉关闭；这里做兜底，防止内层手势抢掉系统手势
+                if dy > 100, abs(dy) > abs(dx) * 1.2 {
+                    withAnimation(.easeOut(duration: 0.18)) { dragOffset = 0 }
+                    presentationMode.wrappedValue.dismiss()
+                    return
+                }
+
                 guard !animating, codes.count > 1 else {
                     withAnimation(.easeOut(duration: 0.18)) { dragOffset = 0 }
                     return
                 }
                 let threshold: CGFloat = 60
-                if value.translation.width < -threshold {
+                if dx < -threshold {
                     goToNext(width: width)
-                } else if value.translation.width > threshold {
+                } else if dx > threshold {
                     goToPrevious(width: width)
                 } else {
                     withAnimation(.easeOut(duration: 0.18)) { dragOffset = 0 }
@@ -842,7 +870,8 @@ enum DanhaoBarcodeRenderer {
         guard let filter = CIFilter(name: "CICode128BarcodeGenerator"),
               let data = text.data(using: .ascii) else { return nil }
         filter.setValue(data, forKey: "inputMessage")
-        filter.setValue(7, forKey: "inputQuietSpace")
+        // Code 128 规范要求两端静区 ≥10 倍窄条宽；CoreImage 默认 7 偏窄，打印裁切后容易拒读
+        filter.setValue(10, forKey: "inputQuietSpace")
         guard let ci = filter.outputImage,
               ci.extent.width > 0,
               ci.extent.height > 0 else { return nil }
