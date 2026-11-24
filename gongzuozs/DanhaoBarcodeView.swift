@@ -105,32 +105,8 @@ struct DanhaoBarcodeView: View {
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .detail(let index):
-                NavigationView {
-                    DanhaoBarcodeDetailView(codes: codes, startIndex: index)
-                        .navigationTitle("单号条码")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .navigationBarLeading) {
-                                Button {
-                                    activeSheet = nil
-                                } label: {
-                                    Text("返回")
-                                        .font(.body)
-                                        .foregroundColor(.blue)
-                                        .frame(height: 28)
-                                        .contentShape(Rectangle())
-                                }
-                            }
-                            ToolbarItem(placement: .navigationBarTrailing) {
-                                Button("关闭") {
-                                    activeSheet = nil
-                                }
-                                .font(.body)
-                                .foregroundColor(.blue)
-                            }
-                        }
-                }
-                .navigationViewStyle(.stack)
+                // 不套 NavigationView：下拉时详情页背景可以透出下面的主页面，形成系统相册那种前后交替
+                DanhaoBarcodeDetailView(codes: codes, startIndex: index)
 
             case .history:
                 DanhaoHistoryView()
@@ -464,6 +440,9 @@ struct DanhaoBarcodeDetailView: View {
     @State private var dragOffset: CGFloat = 0
     @State private var animating = false
     @State private var cacheVersion = 0
+    /// 下拉跟手位移：手指拖着页面一起下移，露出下面的列表（系统相册那种）
+    @State private var dragY: CGFloat = 0
+    @State private var dismissing = false
     @Environment(\.presentationMode) private var presentationMode
 
     init(codes: [String], startIndex: Int) {
@@ -484,10 +463,7 @@ struct DanhaoBarcodeDetailView: View {
                     let width = geo.size.width
                     let _ = cacheVersion
             VStack(spacing: 0) {
-                Text("第 \(current + 1)/\(codes.count) 个")
-                    .font(.headline)
-                    .foregroundColor(.primary)
-                    .padding(.vertical, 10)
+                topBar
 
                 ZStack {
                     // 三页各自布局在屏幕容器内、只做绘制位移。
@@ -507,15 +483,57 @@ struct DanhaoBarcodeDetailView: View {
                 .frame(maxHeight: .infinity)
                 .clipped()
                 .contentShape(Rectangle())
-                .simultaneousGesture(pageDrag(width: width))
                 .onAppear { prefetchNeighbors(width: width) }
                 .onChange(of: geo.size) { _ in prefetchNeighbors(width: geo.size.width) }
                 .onChange(of: current) { _ in prefetchNeighbors(width: width) }
             }
+            .simultaneousGesture(pageDrag(width: width))
+            .offset(y: max(dragY, 0))
+            .scaleEffect(1 - min(max(dragY, 0) / 4000, 0.06), anchor: .top)
                 }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        // 背景跟着下拉进度变淡：push 进来时能透出下面的历史列表，形成前后页交替的效果
+        .background(
+            Color(.systemGroupedBackground)
+                .opacity(1 - Double(min(max(dragY, 0) / 600, 0.55)))
+                .ignoresSafeArea()
+        )
+        // 关掉系统 sheet 自带的下拉，避免系统手势和自己的跟手位移各动一半
+        .interactiveDismissDisabled(true)
+        // 历史记录 push 进来时真正隐藏系统导航栏（iOS 15 只隐藏成透明，仍会吃掉顶部点击）
+        .navigationBarHidden(true)
+        .background(NavigationBarHiddenKeeper().frame(width: 1, height: 1).allowsHitTesting(false))
+    }
+
+    /// 自绘顶栏（系统导航栏已隐藏）：整页（含顶栏）一起跟手下移
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Button("返回") {
+                presentationMode.wrappedValue.dismiss()
+            }
+            .font(.body)
+            .foregroundColor(.blue)
+            .frame(height: 28)
+
+            Spacer(minLength: 8)
+
+            Text("第 \(current + 1)/\(codes.count) 个")
+                .font(.headline)
+                .foregroundColor(.primary)
+
+            Spacer(minLength: 8)
+
+            Button("关闭") {
+                presentationMode.wrappedValue.dismiss()
+            }
+            .font(.body)
+            .foregroundColor(.blue)
+            .frame(height: 28)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
     }
 
     private var previousIndex: Int {
@@ -533,21 +551,34 @@ struct DanhaoBarcodeDetailView: View {
             .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                guard !animating, codes.count > 1 else {
+                guard !animating, !dismissing else {
                     dragOffset = 0
                     return
                 }
-                // 只有横向位移占优时才跟手翻页，垂直下拉交给 sheet 关闭，避免抢掉下拉手势
-                dragOffset = abs(dx) > abs(dy) ? dx : 0
+
+                // 纵向往下占优 → 整页跟手下拉（露出下面的列表）；否则横向翻页
+                if dy > 0, abs(dy) > abs(dx) * 1.2 {
+                    dragY = dy
+                    dragOffset = 0
+                } else if abs(dx) > abs(dy) {
+                    dragY = 0
+                    dragOffset = codes.count > 1 ? dx : 0
+                }
             }
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
 
-                // 向下拖：系统 sheet 会自己下拉关闭；这里做兜底，防止内层手势抢掉系统手势
-                if dy > 100, abs(dy) > abs(dx) * 1.2 {
-                    withAnimation(.easeOut(duration: 0.18)) { dragOffset = 0 }
-                    presentationMode.wrappedValue.dismiss()
+                // 下拉返回：位移够远或甩得够快就继续滑出并返回，否则弹回原位
+                if dragY > 0 {
+                    let predicted = value.predictedEndTranslation.height
+                    if dragY > 120 || predicted > 280 {
+                        finishDismiss()
+                    } else {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            dragY = 0
+                        }
+                    }
                     return
                 }
 
@@ -564,6 +595,18 @@ struct DanhaoBarcodeDetailView: View {
                     withAnimation(.easeOut(duration: 0.18)) { dragOffset = 0 }
                 }
             }
+    }
+
+    /// 完成下拉返回：整页继续滑出屏幕，再真正 dismiss
+    private func finishDismiss() {
+        dismissing = true
+        let screenHeight = UIScreen.main.bounds.height
+        withAnimation(.easeOut(duration: 0.24)) {
+            dragY = screenHeight
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+            presentationMode.wrappedValue.dismiss()
+        }
     }
 
     private func goToNext(width: CGFloat) {
