@@ -71,6 +71,8 @@ struct DanhaoHistoryView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var entries: [DanhaoHistoryEntry] = []
     @State private var detailEntry: DanhaoHistoryEntry?
+    /// 待确认删除的记录：左滑点删除后先挂起，确认框点「删除」才真正移除
+    @State private var pendingDelete: DanhaoHistoryEntry?
 
     var body: some View {
         NavigationView {
@@ -100,11 +102,14 @@ struct DanhaoHistoryView: View {
                             }
                             .buttonStyle(.plain)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
+                                // 不用 role: .destructive：系统会先播删除动画再回调，数据没删就会"闪一下再出现"，
+                                // 第二次还可能把行卡成已删除状态。普通按钮 + 红色 tint 视觉一致，但不会预删行。
+                                Button {
                                     confirmDelete(entry)
                                 } label: {
                                     Label("删除", systemImage: "trash")
                                 }
+                                .tint(.red)
                             }
                         }
                     }
@@ -161,6 +166,17 @@ struct DanhaoHistoryView: View {
             }
             .navigationViewStyle(.stack)
         }
+        // 删除确认交给 SwiftUI 自己弹：UIKit 弹窗会打断 List 的删除动画，导致行在取消后也不回来
+        .alert(item: $pendingDelete) { entry in
+            Alert(
+                title: Text("删除这条记录？"),
+                message: Text("\(Self.dateFormatter.string(from: entry.date)) · \(entry.codes.count) 条"),
+                primaryButton: .destructive(Text("删除")) {
+                    deleteEntry(entry)
+                },
+                secondaryButton: .cancel(Text("取消"))
+            )
+        }
         .onAppear {
             entries = DanhaoHistoryStore.shared.load()
             DanhaoImageCache.shared.cleanExpiredIfNeeded()
@@ -194,22 +210,19 @@ struct DanhaoHistoryView: View {
         presentTopAlert(alert)
     }
 
+    /// 左滑点「删除」：先把这条挂起，等确认框收起后再交给 SwiftUI 弹窗。
+    /// 延迟是为了让左滑菜单先收回去，避免手势动画和弹窗同帧打架。
     private func confirmDelete(_ entry: DanhaoHistoryEntry) {
-        let timeText = Self.dateFormatter.string(from: entry.date)
-        let count = entry.codes.count
-        // 等左滑菜单收起后再弹确认，避免手势和弹窗同时进行
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            let alert = UIAlertController(
-                title: "删除这条记录？",
-                message: "\(timeText) · \(count) 条",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-            alert.addAction(UIAlertAction(title: "删除", style: .destructive) { _ in
-                DanhaoHistoryStore.shared.delete(id: entry.id)
-                entries.removeAll { $0.id == entry.id }
-            })
-            self.presentTopAlert(alert)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            pendingDelete = entry
+        }
+    }
+
+    /// 确认删除：落盘 + 带删除动画移除行，列表不会出现"行卡没了"的状态
+    private func deleteEntry(_ entry: DanhaoHistoryEntry) {
+        DanhaoHistoryStore.shared.delete(id: entry.id)
+        withAnimation {
+            entries.removeAll { $0.id == entry.id }
         }
     }
 

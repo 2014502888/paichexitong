@@ -114,6 +114,8 @@ struct WaiwangPasteHistoryView: View {
 
     @State private var items: [PasteHistoryItem] = []
     @State private var detail: PasteHistoryItem?
+    /// 待确认删除的条目：左滑点删除只挂起，确认框点「删除」才真正移除
+    @State private var pendingDelete: PasteHistoryItem?
     /// 当前处于展开状态的日期集合；默认只展开"有记录的最近一天"，其余折叠
     @State private var expandedDays: Set<String> = []
     @State private var toastMsg: String?
@@ -139,12 +141,18 @@ struct WaiwangPasteHistoryView: View {
                         if expandedDays.contains(group.day) {
                             ForEach(group.items) { item in
                                 historyRow(item)
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                        Button(role: .destructive) {
-                                            deleteItem(item.id)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        // 与单号条码历史一致：普通按钮 + 红色 tint，不用 role: .destructive，
+                                        // 避免系统先播删除动画造成行闪动/卡死；点按后走二次确认
+                                        Button {
+                                            let pending = item
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                                pendingDelete = pending
+                                            }
                                         } label: {
                                             Label("删除", systemImage: "trash")
                                         }
+                                        .tint(.red)
                                     }
                             }
                         }
@@ -184,6 +192,17 @@ struct WaiwangPasteHistoryView: View {
                 }
             }
         )
+        // 删除二次确认：SwiftUI 弹窗，和列表的删除动画在同一套状态里，不会把行卡在"已删除"
+        .alert(item: $pendingDelete) { item in
+            Alert(
+                title: Text("删除这条记录？"),
+                message: Text("\(item.timeText) · \(item.count) 条"),
+                primaryButton: .destructive(Text("删除")) {
+                    deleteItem(item.id)
+                },
+                secondaryButton: .cancel(Text("取消"))
+            )
+        }
     }
 
     // MARK: 分组与折叠
@@ -280,7 +299,9 @@ struct WaiwangPasteHistoryView: View {
     private func deleteItem(_ id: UUID) {
         let copy = items.filter { $0.id != id }
         WaiwangPasteHistory.save(copy)
-        items = copy
+        withAnimation {
+            items = copy
+        }
         if copy.isEmpty { expandedDays.removeAll() }
     }
 
