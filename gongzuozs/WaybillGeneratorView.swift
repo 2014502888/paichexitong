@@ -841,45 +841,47 @@ struct ReceiverEditorView: View {
                             }
                         }
 
+                        // 删除 / 粘贴：输入框外面单独一行，左删除、右粘贴，中间留空（与外网查询一致）
+                        // 不用 Button：Form 的 Section 会把整块当一行 cell 抢走按钮点击，
+                        // 导致点删除/清空被「粘贴」接走，这里改用 contentShape + onTapGesture
                         HStack(spacing: 12) {
-                            Button {
-                                pasteText = ""
-                                editorKey += 1
-                            } label: {
-                                Text("删除")
-                                    .font(.body)
-                                    .foregroundColor(.blue)
-                            }
-                            .disabled(pasteText.isEmpty)
-                            .opacity(pasteText.isEmpty ? 0.35 : 1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Text("删除")
+                                .font(.body)
+                                .foregroundColor(pasteText.isEmpty ? Color.blue.opacity(0.35) : Color.blue)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    guard !pasteText.isEmpty else { return }
+                                    pasteText = ""
+                                    editorKey += 1
+                                }
 
-                            Button {
+                            Text("粘贴")
+                                .font(.body)
+                                .foregroundColor(.blue)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .contentShape(Rectangle())
+                                .onTapGesture { pasteFromClipboard() }
+                        }
+
+                        // 清空以下内容 / 再次自动填写：单独一行整行宽，左右缩进 34 与外网查询按钮一致
+                        Text(actionTitle)
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(actionColor)
+                            .foregroundColor(actionEnabled ? Color.white : Color.secondary)
+                            .cornerRadius(10)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                guard actionEnabled else { return }
                                 if canClearDraft {
                                     clearDraft()
                                 } else if canRefillDraft {
                                     applyRecognized()
                                 }
-                            } label: {
-                                Text(actionTitle)
-                                    .font(.subheadline)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(actionColor)
-                                    .foregroundColor(actionEnabled ? .white : .secondary)
-                                    .cornerRadius(8)
                             }
-                            .disabled(!actionEnabled)
-
-                            Button {
-                                pasteFromClipboard()
-                            } label: {
-                                Text("粘贴")
-                                    .font(.body)
-                                    .foregroundColor(.blue)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
+                            .padding(.horizontal, 34)
                     }
                     .padding(.vertical, 2)
                 }
