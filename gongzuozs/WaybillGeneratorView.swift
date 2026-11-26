@@ -197,7 +197,7 @@ struct WaybillGeneratorView: View {
                         selectedPending = []
                     }
                     .font(.caption)
-                    .disabled(pendingReceivers.isEmpty)
+                    .disabled(pendingReceivers.isEmpty || generatedSelecting)
                 }
             }
         }
@@ -331,7 +331,7 @@ struct WaybillGeneratorView: View {
                         showAllGenerated = true
                     }
                     .font(.caption)
-                    .disabled(generatedReceivers.isEmpty)
+                    .disabled(generatedReceivers.isEmpty || pendingSelecting)
                 }
             }
         }
@@ -475,7 +475,7 @@ struct WaybillGeneratorView: View {
                     .padding(.vertical, 8)
             }
             .buttonStyle(.plain)
-            .background(Color.blue.opacity(generateEnabled ? 0.85 : 0.10))
+            .background(generateEnabled ? Color.blue : Color(UIColor.tertiarySystemFill))
             .foregroundColor(generateEnabled ? .white : .secondary)
             .cornerRadius(8)
             .disabled(!generateEnabled)
@@ -509,8 +509,8 @@ struct WaybillGeneratorView: View {
                 .padding(.vertical, 9)
         }
         .buttonStyle(.plain)
-        .background(Color.blue.opacity(enabled ? 0.15 : 0.05))
-        .foregroundColor(enabled ? .blue : .secondary)
+        .background(enabled ? Color.blue : Color(UIColor.tertiarySystemFill))
+        .foregroundColor(enabled ? .white : .secondary)
         .cornerRadius(8)
         .disabled(!enabled)
     }
@@ -811,7 +811,7 @@ struct WaybillGeneratorView: View {
 
 struct ReceiverEditorView: View {
     @State private var draft: ReceiverEntry
-    @State private var showRecognize = false
+    @State private var pasteText = ""
     var onSave: (ReceiverEntry) -> Void
     @Environment(\.presentationMode) private var presentationMode
 
@@ -824,14 +824,53 @@ struct ReceiverEditorView: View {
         NavigationView {
             Form {
                 Section {
-                    Button {
-                        showRecognize = true
-                    } label: {
-                        Label("粘贴识别", systemImage: "doc.on.clipboard")
+                    HStack(alignment: .top, spacing: 8) {
+                        Button {
+                            pasteText = ""
+                        } label: {
+                            Text("清空")
+                                .font(.footnote)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color(UIColor.tertiarySystemFill))
+                                .foregroundColor(pasteText.isEmpty ? .secondary : .primary)
+                                .cornerRadius(6)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(pasteText.isEmpty)
+
+                        ZStack(alignment: .topLeading) {
+                            TextEditor(text: $pasteText)
+                                .font(.subheadline)
+                                .frame(minHeight: 110, maxHeight: 130)
+                            if pasteText.isEmpty {
+                                Text("粘贴姓名[尾数]、手机号、省市区地址，自动拆到下面")
+                                    .font(.footnote)
+                                    .foregroundColor(.secondary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 8)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+
+                        Button {
+                            pasteFromClipboard()
+                        } label: {
+                            Text("粘贴")
+                                .font(.footnote)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color.blue.opacity(0.15))
+                                .foregroundColor(.blue)
+                                .cornerRadius(6)
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .padding(.vertical, 2)
                 } footer: {
-                    Text("粘贴「姓名[尾数] / 手机号 / 省市区地址」，自动拆分填入。")
+                    Text("输入框有内容就自动识别填表，也可以点右边「粘贴」读剪贴板。")
                 }
+
                 Section(header: Text("面单类型")) {
                     Picker("类型", selection: $draft.product) {
                         ForEach(WaybillProduct.allCases) { p in
@@ -840,12 +879,20 @@ struct ReceiverEditorView: View {
                     }
                 }
                 Section(header: Text("收件人")) {
-                    TextField("姓名", text: $draft.name)
-                    TextField("手机号", text: $draft.mobile).keyboardType(.numberPad)
-                    TextField("虚拟号尾数（可空）", text: Binding(
-                        get: { draft.phoneExt ?? "" },
-                        set: { draft.phoneExt = $0.isEmpty ? nil : $0 }
-                    )).keyboardType(.numberPad)
+                    HStack(spacing: 8) {
+                        TextField("姓名", text: $draft.name)
+                            .frame(maxWidth: .infinity)
+                        TextField("手机号", text: $draft.mobile)
+                            .keyboardType(.numberPad)
+                            .frame(maxWidth: .infinity)
+                        TextField("尾数", text: Binding(
+                            get: { draft.phoneExt ?? "" },
+                            set: { draft.phoneExt = $0.isEmpty ? nil : $0 }
+                        ))
+                        .keyboardType(.numberPad)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .font(.subheadline)
                 }
                 Section {
                     AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
@@ -853,13 +900,6 @@ struct ReceiverEditorView: View {
                 }
                 Section(header: Text("内件")) {
                     TextField("商品名称 / 规格", text: $draft.skuName)
-                }
-            }
-            .sheet(isPresented: $showRecognize) {
-                RecognizeSheet { entries in
-                    if let first = entries.first {
-                        apply(first)
-                    }
                 }
             }
             .navigationTitle("收件人")
@@ -875,18 +915,28 @@ struct ReceiverEditorView: View {
                     }
                 }
             }
+            .onChange(of: pasteText) { _ in applyRecognized() }
         }
         .navigationViewStyle(.stack)
     }
 
-    private func apply(_ entry: ReceiverEntry) {
-        draft.name = entry.name
-        draft.mobile = entry.mobile
-        draft.phoneExt = entry.phoneExt
-        draft.prov = entry.prov
-        draft.city = entry.city
-        draft.county = entry.county
-        draft.address = entry.address
+    private func pasteFromClipboard() {
+        guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+        pasteText = text
+        applyRecognized()
+    }
+
+    private func applyRecognized() {
+        let trimmed = pasteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard let first = WaybillRecognizer.parseBlocks(pasteText).first else { return }
+        if !first.name.isEmpty { draft.name = first.name }
+        if !first.mobile.isEmpty { draft.mobile = first.mobile }
+        if let ext = first.phoneExt { draft.phoneExt = ext }
+        if !first.prov.isEmpty { draft.prov = first.prov }
+        if !first.city.isEmpty { draft.city = first.city }
+        if !first.county.isEmpty { draft.county = first.county }
+        if !first.address.isEmpty { draft.address = first.address }
     }
 }
 
