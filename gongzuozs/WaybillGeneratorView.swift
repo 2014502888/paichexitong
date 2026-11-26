@@ -33,28 +33,62 @@ struct WaybillGeneratorView: View {
     @State private var alertText = ""
     @State private var showAlert = false
 
+    // 待生成勾选
+    @State private var pendingSelecting = false
+    @State private var selectedPending: Set<UUID> = []
+
+    // 已生成勾选
+    @State private var generatedSelecting = false
+    @State private var selectedGenerated: Set<UUID> = []
+
+    // 批量生成进度
+    @State private var batchRunning = false
+    @State private var batchTotal = 0
+    @State private var batchDone = 0
+
+    // 已生成区默认只显示 3 条
+    @State private var showAllGenerated = false
+
     private enum GeneratorSheet: Identifiable {
-        case sender
         case receiver(ReceiverEntry)
-        case preview(WaybillRecord)
+        case preview([WaybillRecord], Int)
         case recognize
+        case settings
 
         var id: String {
             switch self {
-            case .sender: return "sender"
-            case .receiver(let r): return "receiver-\(r.id.uuidString)"
-            case .preview(let r): return "preview-\(r.id.uuidString)"
-            case .recognize: return "recognize"
+            case .receiver(let r):
+                return "receiver-\(r.id.uuidString)"
+            case .preview(let records, let index):
+                return "preview-\(records.map { $0.waybillNo }.joined(separator: "-"))-\(index)"
+            case .recognize:
+                return "recognize"
+            case .settings:
+                return "settings"
             }
         }
+    }
+
+    private var pendingReceivers: [ReceiverEntry] {
+        store.receivers.filter { $0.waybillNo.isEmpty }
+    }
+
+    /// 最新的排前面
+    private var generatedReceivers: [ReceiverEntry] {
+        Array(store.receivers.filter { !$0.waybillNo.isEmpty }.reversed())
+    }
+
+    private var visibleGenerated: [ReceiverEntry] {
+        if generatedSelecting || showAllGenerated { return generatedReceivers }
+        return Array(generatedReceivers.prefix(3))
     }
 
     var body: some View {
         NavigationView {
             List {
-                senderSection
-                receiverSection
-                exportSection
+                addSection
+                pendingSection
+                generatedSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle("单号生成")
@@ -63,21 +97,32 @@ struct WaybillGeneratorView: View {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("关闭") { presentationMode.wrappedValue.dismiss() }
                 }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 16) {
+                        Button {
+                            exportCSV()
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .disabled(generatedReceivers.isEmpty)
+                        Button("设置") { activeSheet = .settings }
+                    }
+                }
             }
             .sheet(item: $activeSheet) { sheet in
                 switch sheet {
-                case .sender:
-                    SenderEditorView(sender: $store.sender)
                 case .receiver(let draft):
                     ReceiverEditorView(receiver: draft) { saved in
                         upsertReceiver(saved)
                     }
-                case .preview(let record):
-                    WaybillPreviewView(record: record)
+                case .preview(let records, let index):
+                    WaybillPreviewView(records: records, startIndex: index)
                 case .recognize:
                     RecognizeSheet { entries in
                         store.receivers.append(contentsOf: entries)
                     }
+                case .settings:
+                    WaybillSettingsView(sender: $store.sender)
                 }
             }
             .confirmationDialog("导出面单", isPresented: $showExportOptions, titleVisibility: .visible) {
@@ -90,60 +135,17 @@ struct WaybillGeneratorView: View {
             .alert(isPresented: $showAlert) {
                 Alert(title: Text("提示"), message: Text(alertText), dismissButton: .default(Text("好")))
             }
+            .safeAreaInset(edge: .bottom) {
+                bottomBar
+            }
         }
         .navigationViewStyle(.stack)
     }
 
-    // MARK: 寄件人
+    // MARK: 添加收件人
 
-    private var senderSection: some View {
+    private var addSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(store.sender.name.isEmpty ? "未填写寄件人" : store.sender.name)
-                        .font(.headline)
-                    Spacer()
-                    Button {
-                        activeSheet = .sender
-                    } label: {
-                        Text("编辑")
-                            .font(.subheadline)
-                    }
-                }
-                if !store.sender.mobile.isEmpty {
-                    Text(store.sender.mobile).font(.subheadline).foregroundColor(.secondary)
-                }
-                if !store.sender.fullAddress.isEmpty {
-                    Text(store.sender.fullAddress)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text("网点客户号 \(store.sender.senderNo)")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
-            .padding(.vertical, 4)
-        } header: {
-            Text("寄件人（编辑后立即生效）")
-        }
-    }
-
-    // MARK: 收件人
-
-    private var receiverSection: some View {
-        Section {
-            if store.receivers.isEmpty {
-                Text("还没有收件人，点下面「添加收件人」")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-            }
-            ForEach(store.receivers) { receiver in
-                receiverRow(receiver)
-            }
-            .onDelete { offsets in
-                store.receivers.remove(atOffsets: offsets)
-            }
             Button {
                 activeSheet = .receiver(ReceiverEntry())
             } label: {
@@ -154,15 +156,62 @@ struct WaybillGeneratorView: View {
             } label: {
                 Label("批量粘贴识别", systemImage: "doc.on.clipboard")
             }
-        } header: {
-            Text("收件人（\(store.receivers.count)）")
         }
     }
 
-    private func receiverRow(_ receiver: ReceiverEntry) -> some View {
+    // MARK: 待生成
+
+    private var pendingSection: some View {
+        Section {
+            if pendingReceivers.isEmpty {
+                Text("没有待生成的收件人")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+            ForEach(pendingReceivers) { receiver in
+                pendingRow(receiver)
+            }
+            .onDelete { offsets in
+                let items = pendingReceivers
+                let ids = offsets.map { items[$0].id }
+                store.receivers.removeAll { ids.contains($0.id) }
+            }
+        } header: {
+            HStack(spacing: 12) {
+                Text("待生成（\(pendingReceivers.count)）")
+                Spacer()
+                if pendingSelecting {
+                    Button("全选") {
+                        selectedPending = Set(pendingReceivers.map { $0.id })
+                    }
+                    .font(.caption)
+                    Button("取消") {
+                        pendingSelecting = false
+                        selectedPending = []
+                    }
+                    .font(.caption)
+                    .disabled(batchRunning)
+                } else {
+                    Button("批量生成") {
+                        pendingSelecting = true
+                        selectedPending = []
+                    }
+                    .font(.caption)
+                    .disabled(pendingReceivers.isEmpty)
+                }
+            }
+        }
+    }
+
+    private func pendingRow(_ receiver: ReceiverEntry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(receiver.name.isEmpty ? "未命名" : receiver.name).font(.headline)
+            HStack(spacing: 8) {
+                if pendingSelecting {
+                    Image(systemName: selectedPending.contains(receiver.id) ? "checkmark.circle.fill" : "circle")
+                        .foregroundColor(.blue)
+                }
+                Text(receiver.name.isEmpty ? "未命名" : receiver.name)
+                    .font(.headline)
                 Text(receiver.product.title)
                     .font(.caption2)
                     .padding(.horizontal, 6)
@@ -171,10 +220,12 @@ struct WaybillGeneratorView: View {
                     .foregroundColor(.blue)
                     .cornerRadius(4)
                 Spacer()
-                Button {
-                    activeSheet = .receiver(receiver)
-                } label: {
-                    Text("编辑").font(.caption)
+                if !pendingSelecting {
+                    Button {
+                        activeSheet = .receiver(receiver)
+                    } label: {
+                        Text("编辑").font(.caption)
+                    }
                 }
             }
             if !receiver.mobile.isEmpty {
@@ -186,7 +237,7 @@ struct WaybillGeneratorView: View {
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if receiver.waybillNo.isEmpty {
+            if !pendingSelecting {
                 Button {
                     takeWaybill(receiver)
                 } label: {
@@ -194,7 +245,7 @@ struct WaybillGeneratorView: View {
                         if loadingId == receiver.id {
                             ProgressView().scaleEffect(0.8)
                         }
-                        Text(loadingId == receiver.id ? "取号中…" : "取号")
+                        Text(loadingId == receiver.id ? "生成中…" : "生成")
                             .font(.subheadline)
                     }
                     .padding(.horizontal, 14)
@@ -204,24 +255,88 @@ struct WaybillGeneratorView: View {
                     .cornerRadius(8)
                 }
                 .buttonStyle(.plain)
-                .disabled(loadingId != nil)
+                .disabled(loadingId != nil || batchRunning)
                 .padding(.top, 2)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard pendingSelecting, !batchRunning else { return }
+            if selectedPending.contains(receiver.id) {
+                selectedPending.remove(receiver.id)
             } else {
-                HStack(spacing: 10) {
-                    Text(receiver.waybillNo)
-                        .font(.system(.body, design: .monospaced))
-                        .fontWeight(.semibold)
-                    Button {
-                        UIPasteboard.general.string = receiver.waybillNo
-                        alertText = "已复制单号 \(receiver.waybillNo)"
-                        showAlert = true
-                    } label: {
-                        Image(systemName: "doc.on.doc").font(.caption)
+                selectedPending.insert(receiver.id)
+            }
+        }
+    }
+
+    // MARK: 已生成
+
+    private var generatedSection: some View {
+        Section {
+            if generatedReceivers.isEmpty {
+                Text("还没有生成过单号")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+            ForEach(visibleGenerated) { receiver in
+                generatedRow(receiver)
+            }
+            if !generatedSelecting && !showAllGenerated && generatedReceivers.count > 3 {
+                Button("展开全部（共 \(generatedReceivers.count) 条）") {
+                    showAllGenerated = true
+                }
+                .font(.caption)
+            }
+        } header: {
+            HStack(spacing: 12) {
+                Text("已生成（\(generatedReceivers.count)）")
+                Spacer()
+                if generatedSelecting {
+                    Button("全选") {
+                        selectedGenerated = Set(generatedReceivers.map { $0.id })
                     }
-                    .buttonStyle(.plain)
-                    Spacer()
+                    .font(.caption)
+                    Button("取消") {
+                        generatedSelecting = false
+                        selectedGenerated = []
+                        showAllGenerated = false
+                    }
+                    .font(.caption)
+                } else {
+                    Button("批量") {
+                        generatedSelecting = true
+                        selectedGenerated = []
+                        showAllGenerated = true
+                    }
+                    .font(.caption)
+                    .disabled(generatedReceivers.isEmpty)
+                }
+            }
+        }
+    }
+
+    private func generatedRow(_ receiver: ReceiverEntry) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if generatedSelecting {
+                    Image(systemName: selectedGenerated.contains(receiver.id) ? "checkmark.circle.fill" : "circle")
+                        .foregroundColor(.blue)
+                }
+                Text(receiver.name.isEmpty ? "未命名" : receiver.name)
+                    .font(.headline)
+                Text(receiver.product.title)
+                    .font(.caption2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.blue.opacity(0.12))
+                    .foregroundColor(.blue)
+                    .cornerRadius(4)
+                Spacer()
+                if !generatedSelecting {
                     Button {
-                        preview(receiver)
+                        openPreview(receiver)
                     } label: {
                         Text("预览").font(.caption)
                     }
@@ -232,31 +347,110 @@ struct WaybillGeneratorView: View {
                         Text("导出").font(.caption)
                     }
                 }
-                .padding(.top, 2)
-                if !receiver.routeCode.isEmpty || !receiver.markDest.isEmpty {
-                    Text("大头笔 \(receiver.routeCode)  \(receiver.markDest)")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+            }
+            if !receiver.mobile.isEmpty {
+                Text(receiver.mobile).font(.caption).foregroundColor(.secondary)
+            }
+            if !receiver.fullAddress.isEmpty {
+                Text(receiver.fullAddress)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Text(receiver.waybillNo)
+                    .font(.system(.body, design: .monospaced))
+                    .fontWeight(.semibold)
+                Button {
+                    UIPasteboard.general.string = receiver.waybillNo
+                    alertText = "已复制单号 \(receiver.waybillNo)"
+                    showAlert = true
+                } label: {
+                    Image(systemName: "doc.on.doc").font(.caption)
                 }
+                .buttonStyle(.plain)
+                Spacer()
+            }
+            .padding(.top, 2)
+            if !receiver.routeCode.isEmpty || !receiver.markDest.isEmpty {
+                Text("大头笔 \(receiver.routeCode)  \(receiver.markDest)")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
             }
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard generatedSelecting else { return }
+            if selectedGenerated.contains(receiver.id) {
+                selectedGenerated.remove(receiver.id)
+            } else {
+                selectedGenerated.insert(receiver.id)
+            }
+        }
     }
 
-    // MARK: 导出
+    // MARK: 底部操作条
 
-    private var exportSection: some View {
-        Section {
-            Button {
-                exportCSV()
-            } label: {
-                Label("导出全部单号与收发件人（CSV）", systemImage: "square.and.arrow.up")
+    @ViewBuilder
+    private var bottomBar: some View {
+        if pendingSelecting {
+            HStack(spacing: 12) {
+                Text("已选 \(selectedPending.count) 个")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button {
+                    batchGenerate()
+                } label: {
+                    Text(batchRunning ? "正在生成 \(batchDone)/\(batchTotal)" : "生成选中（\(selectedPending.count)）")
+                        .font(.subheadline)
+                        .padding(.horizontal, 18)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(selectedPending.isEmpty || batchRunning)
             }
-            .disabled(store.receivers.allSatisfy { $0.waybillNo.isEmpty })
-        } header: {
-            Text("导出")
-        } footer: {
-            Text("导出的 CSV 含单号、产品、收件人、寄件人与大头笔，可用 Excel 直接打开。")
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.bar)
+        } else if generatedSelecting {
+            HStack(spacing: 8) {
+                Button {
+                    copySelectedWaybills()
+                } label: {
+                    Text("复制单号（\(selectedGenerated.count)）")
+                        .font(.caption)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .disabled(selectedGenerated.isEmpty)
+
+                Button {
+                    exportSelectedImages()
+                } label: {
+                    Text("导出图片（\(selectedGenerated.count)）")
+                        .font(.caption)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .disabled(selectedGenerated.isEmpty)
+
+                Button {
+                    exportSelectedPDF()
+                } label: {
+                    Text("导出 PDF（\(selectedGenerated.count)）")
+                        .font(.caption)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .disabled(selectedGenerated.isEmpty)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(.bar)
         }
     }
 
@@ -298,7 +492,7 @@ struct WaybillGeneratorView: View {
                         sender: store.sender)
                     store.addRecord(record)
                     loadingId = nil
-                    activeSheet = .preview(record)
+                    activeSheet = .preview([record], 0)
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -307,6 +501,58 @@ struct WaybillGeneratorView: View {
                     showAlert = true
                 }
             }
+        }
+    }
+
+    /// 批量只跑勾选且还没有单号的，已生成的一律不碰
+    private func batchGenerate() {
+        let targets = pendingReceivers.filter { selectedPending.contains($0.id) }
+        guard !targets.isEmpty, !batchRunning else { return }
+        batchTotal = targets.count
+        batchDone = 0
+        batchRunning = true
+
+        Task { @MainActor in
+            var failures: [String] = []
+            for (index, receiver) in targets.enumerated() {
+                if !receiver.product.autoTakeEnabled {
+                    failures.append("\(receiver.name.isEmpty ? receiver.mobile : receiver.name)：电商标快暂不支持自动取号")
+                    batchDone = index + 1
+                    continue
+                }
+                do {
+                    let result = try await PostalWaybillService.take(
+                        product: receiver.product, sender: store.sender, receiver: receiver)
+                    var updated = receiver
+                    updated.waybillNo = result.waybillNo
+                    updated.routeCode = result.routeCode
+                    updated.markDest = result.markDestinationCode
+                    if let idx = store.receivers.firstIndex(where: { $0.id == receiver.id }) {
+                        store.receivers[idx] = updated
+                    }
+                    store.addRecord(WaybillRecord(
+                        product: receiver.product,
+                        waybillNo: result.waybillNo,
+                        routeCode: result.routeCode,
+                        markDest: result.markDestinationCode,
+                        receiver: updated,
+                        sender: store.sender))
+                } catch {
+                    failures.append("\(receiver.name.isEmpty ? receiver.mobile : receiver.name)：\(error.localizedDescription)")
+                }
+                batchDone = index + 1
+            }
+
+            batchRunning = false
+            pendingSelecting = false
+            selectedPending = []
+            let success = batchTotal - failures.count
+            if failures.isEmpty {
+                alertText = "已生成 \(success) 条单号"
+            } else {
+                alertText = "成功 \(success) 条，失败 \(failures.count) 条：\n" + failures.joined(separator: "\n")
+            }
+            showAlert = true
         }
     }
 
@@ -320,9 +566,10 @@ struct WaybillGeneratorView: View {
             sender: store.sender)
     }
 
-    private func preview(_ receiver: ReceiverEntry) {
-        guard !receiver.waybillNo.isEmpty else { return }
-        activeSheet = .preview(makeRecord(receiver))
+    private func openPreview(_ receiver: ReceiverEntry) {
+        let records = generatedReceivers.map { makeRecord($0) }
+        guard let index = records.firstIndex(where: { $0.waybillNo == receiver.waybillNo }) else { return }
+        activeSheet = .preview(records, index)
     }
 
     private func exportPDF(_ record: WaybillRecord) {
@@ -360,6 +607,112 @@ struct WaybillGeneratorView: View {
         }
     }
 
+    // MARK: 批量操作
+
+    private func copySelectedWaybills() {
+        let targets = generatedReceivers.filter { selectedGenerated.contains($0.id) }
+        guard !targets.isEmpty else { return }
+        UIPasteboard.general.string = targets.map { $0.waybillNo }.joined(separator: "\n")
+        generatedSelecting = false
+        selectedGenerated = []
+        showAllGenerated = false
+        alertText = "已复制 \(targets.count) 个单号"
+        showAlert = true
+    }
+
+    private func exportSelectedImages() {
+        let targets = generatedReceivers.filter { selectedGenerated.contains($0.id) }
+        guard !targets.isEmpty else { return }
+        var files: [(String, Data)] = []
+        for receiver in targets {
+            if let image = WaybillRenderer.renderImage(makeRecord(receiver)),
+               let data = image.pngData() {
+                files.append(("面单_\(receiver.product.title)_\(receiver.waybillNo).png", data))
+            }
+        }
+        guard !files.isEmpty else {
+            alertText = "面单图片渲染失败"
+            showAlert = true
+            return
+        }
+        do {
+            let stamp = Int(Date().timeIntervalSince1970)
+            let zip = try makeZip(files: files, folderName: "面单图片_\(stamp)")
+            generatedSelecting = false
+            selectedGenerated = []
+            showAllGenerated = false
+            presentSystemShare([zip])
+        } catch {
+            alertText = "打包失败：\(error.localizedDescription)"
+            showAlert = true
+        }
+    }
+
+    private func exportSelectedPDF() {
+        let targets = generatedReceivers.filter { selectedGenerated.contains($0.id) }
+        guard !targets.isEmpty else { return }
+        let doc = PDFDocument()
+        for receiver in targets {
+            guard let data = WaybillRenderer.renderPDF(makeRecord(receiver)),
+                  let one = PDFDocument(data: data) else { continue }
+            for index in 0..<one.pageCount {
+                if let page = one.page(at: index) {
+                    doc.insert(page, at: doc.pageCount)
+                }
+            }
+        }
+        guard doc.pageCount > 0 else {
+            alertText = "面单模板渲染失败"
+            showAlert = true
+            return
+        }
+        let stamp = Int(Date().timeIntervalSince1970)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("面单_PDF_\(targets.count)张_\(stamp).pdf")
+        guard doc.write(to: url) else {
+            alertText = "PDF 保存失败"
+            showAlert = true
+            return
+        }
+        generatedSelecting = false
+        selectedGenerated = []
+        showAllGenerated = false
+        presentSystemShare([url])
+    }
+
+    private func makeZip(files: [(String, Data)], folderName: String) throws -> URL {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(folderName, isDirectory: true)
+        try? fm.removeItem(at: dir)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        for file in files {
+            try file.1.write(to: dir.appendingPathComponent(file.0))
+        }
+
+        let zipURL = fm.temporaryDirectory.appendingPathComponent(folderName + ".zip")
+        try? fm.removeItem(at: zipURL)
+
+        var coordError: NSError?
+        var copied = false
+        NSFileCoordinator().coordinate(readingItemAt: dir, options: .forUploading, error: &coordError) { tempURL in
+            do {
+                try fm.copyItem(at: tempURL, to: zipURL)
+                copied = true
+            } catch {
+                coordError = error as NSError
+            }
+        }
+        try? fm.removeItem(at: dir)
+        if let coordError = coordError { throw coordError }
+        guard copied else {
+            throw NSError(domain: "Waybill", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "打包失败"])
+        }
+        return zipURL
+    }
+
+    // MARK: CSV
+
     private func exportCSV() {
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
@@ -388,58 +741,6 @@ struct WaybillGeneratorView: View {
             alertText = "CSV 保存失败：\(error.localizedDescription)"
             showAlert = true
         }
-    }
-}
-
-// MARK: - 寄件人编辑
-
-struct SenderEditorView: View {
-    @Binding var sender: SenderProfile
-    @Environment(\.presentationMode) private var presentationMode
-    @State private var draft: SenderProfile
-    @State private var showSettings = false
-
-    init(sender: Binding<SenderProfile>) {
-        _sender = sender
-        _draft = State(initialValue: sender.wrappedValue)
-    }
-
-    var body: some View {
-        NavigationView {
-            Form {
-                Section(header: Text("基本信息")) {
-                    TextField("姓名", text: $draft.name)
-                    TextField("手机号", text: $draft.mobile).keyboardType(.numberPad)
-                }
-                Section {
-                    AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
-                    TextField("详细地址", text: $draft.address)
-                }
-            }
-            .navigationTitle("寄件人")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 16) {
-                        Button("设置") {
-                            showSettings = true
-                        }
-                        Button("完成") {
-                            if sender != draft { sender = draft }
-                            presentationMode.wrappedValue.dismiss()
-                        }
-                    }
-                }
-            }
-            .sheet(isPresented: $showSettings) {
-                PostalSettingsView(sender: $draft)
-            }
-            .onDisappear {
-                // 下滑关闭或返回时也写回，保证「编辑后即生效」
-                if sender != draft { sender = draft }
-            }
-        }
-        .navigationViewStyle(.stack)
     }
 }
 
@@ -526,22 +827,50 @@ struct ReceiverEditorView: View {
     }
 }
 
-// MARK: - 面单预览（PDF + 图片）
+// MARK: - 面单预览（第 N/M 个，左右滑动切换，下滑返回）
 
 struct WaybillPreviewView: View {
-    let record: WaybillRecord
+    let records: [WaybillRecord]
     @Environment(\.presentationMode) private var presentationMode
+    @State private var current: Int
     @State private var pdfData: Data?
+
+    init(records: [WaybillRecord], startIndex: Int) {
+        self.records = records
+        let safe = records.isEmpty ? 0 : min(max(startIndex, 0), records.count - 1)
+        _current = State(initialValue: safe)
+    }
+
+    private var record: WaybillRecord? {
+        guard !records.isEmpty else { return nil }
+        return records[min(max(current, 0), records.count - 1)]
+    }
 
     var body: some View {
         NavigationView {
-            Group {
-                if let data = pdfData {
-                    PDFKitView(data: data)
-                } else {
-                    Text("面单渲染失败").foregroundColor(.secondary)
+            VStack(spacing: 0) {
+                Text("第 \(current + 1)/\(records.count) 个")
+                    .font(.headline)
+                    .foregroundColor(.primary)
+                    .padding(.vertical, 10)
+
+                Group {
+                    if let data = pdfData {
+                        PDFKitView(data: data, interactive: false)
+                            .background(
+                                DanhaoSwipeInstaller(
+                                    onSwipeLeft: { go(1) },
+                                    onSwipeRight: { go(-1) }
+                                )
+                            )
+                    } else {
+                        ProgressView()
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             }
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("面单预览")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -557,91 +886,180 @@ struct WaybillPreviewView: View {
                     .disabled(pdfData == nil)
                 }
             }
-            .onAppear {
-                pdfData = WaybillRenderer.renderPDF(record)
-            }
+            .onAppear { loadPDF() }
+            .onChange(of: current) { _ in loadPDF() }
         }
         .navigationViewStyle(.stack)
     }
 
+    private func loadPDF() {
+        guard let rec = record else {
+            pdfData = nil
+            return
+        }
+        pdfData = WaybillRenderer.renderPDF(rec)
+    }
+
+    private func go(_ delta: Int) {
+        let count = records.count
+        guard count > 1 else { return }
+        let next = min(max(current + delta, 0), count - 1)
+        guard next != current else { return }
+        current = next
+    }
+
     private func share() {
-        guard let data = pdfData else { return }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("面单_\(record.product.title)_\(record.waybillNo).pdf")
-        try? data.write(to: url)
+        guard let url = saveCurrentPDF() else { return }
         presentSystemShare([url])
+    }
+
+    private func saveCurrentPDF() -> URL? {
+        guard let data = pdfData, let rec = record else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("面单_\(rec.product.title)_\(rec.waybillNo).pdf")
+        do {
+            try data.write(to: url)
+            return url
+        } catch {
+            return nil
+        }
     }
 }
 
-// MARK: - 邮政接口设置（默认隐藏，可编辑、可还原）
+// MARK: - 设置（寄件人 + 邮政接口，行内编辑）
 
-struct PostalSettingsView: View {
+struct WaybillSettingsView: View {
     @Binding var sender: SenderProfile
     @Environment(\.presentationMode) private var presentationMode
+    @State private var draft: SenderProfile
     @State private var isEditing = false
-    @State private var showRestore = false
+    @State private var activeAlert: SettingsAlert?
+
+    private enum SettingsAlert: String, Identifiable {
+        case clearSender
+        case restorePostal
+
+        var id: String { rawValue }
+    }
+
+    init(sender: Binding<SenderProfile>) {
+        _sender = sender
+        _draft = State(initialValue: sender.wrappedValue)
+    }
 
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("邮政取号接口"),
-                        footer: Text("默认只读；点右上角「编辑」才能修改。换网点时改这里。")) {
-                    fieldRow("网点客户号", value: $sender.senderNo, keyboard: .numberPad)
-                    fieldRow("密钥", value: $sender.key)
-                    fieldRow("接口地址", value: $sender.endpoint)
-                }
                 Section {
+                    if isEditing {
+                        TextField("姓名", text: $draft.name)
+                        TextField("手机号", text: $draft.mobile).keyboardType(.numberPad)
+                        AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
+                        TextField("详细地址", text: $draft.address)
+                    } else {
+                        infoRow("姓名", draft.name)
+                        infoRow("手机号", draft.mobile)
+                        infoRow("省 / 市 / 区",
+                                [draft.prov, draft.city, draft.county]
+                                    .filter { !$0.isEmpty }
+                                    .joined(separator: " "))
+                        infoRow("详细地址", draft.address)
+                    }
                     Button(role: .destructive) {
-                        showRestore = true
+                        activeAlert = .clearSender
+                    } label: {
+                        Text("清空全部参数")
+                    }
+                } header: {
+                    Text("寄件人")
+                } footer: {
+                    Text("清空只清姓名、手机、省市区和详细地址，不影响下面的邮政接口。")
+                }
+
+                Section {
+                    if isEditing {
+                        TextField("网点客户号", text: $draft.senderNo).keyboardType(.numberPad)
+                        TextField("密钥", text: $draft.key)
+                        TextField("接口地址", text: $draft.endpoint)
+                    } else {
+                        infoRow("网点客户号", draft.senderNo)
+                        infoRow("密钥", draft.key)
+                        infoRow("接口地址", draft.endpoint)
+                    }
+                    Button(role: .destructive) {
+                        activeAlert = .restorePostal
                     } label: {
                         Text("还原默认参数")
                     }
+                } header: {
+                    Text("邮政接口")
                 } footer: {
-                    Text("还原成内置的正式网点参数，包括网点客户号、密钥和接口地址。")
+                    Text("只影响取号用的网点参数，点「还原默认参数」恢复内置正式网点。")
                 }
             }
-            .navigationTitle("邮政接口设置")
+            .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("返回") {
+                        commit()
                         presentationMode.wrappedValue.dismiss()
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button(isEditing ? "完成" : "编辑") {
+                        if isEditing { commit() }
                         isEditing.toggle()
                     }
                 }
             }
-            .alert(isPresented: $showRestore) {
-                Alert(title: Text("还原默认参数"),
-                      message: Text("网点客户号、密钥、接口地址都会恢复成内置默认值。"),
-                      primaryButton: .destructive(Text("还原")) {
-                          sender.senderNo = SenderProfile.defaultSenderNo
-                          sender.key = SenderProfile.defaultKey
-                          sender.endpoint = SenderProfile.defaultEndpoint
-                          isEditing = false
-                      },
-                      secondaryButton: .cancel(Text("取消")))
+            .alert(item: $activeAlert) { item in
+                switch item {
+                case .clearSender:
+                    return Alert(
+                        title: Text("清空寄件人参数"),
+                        message: Text("姓名、手机、省市区和详细地址会全部清空，邮政接口参数不受影响。"),
+                        primaryButton: .destructive(Text("清空")) {
+                            draft.name = ""
+                            draft.mobile = ""
+                            draft.prov = ""
+                            draft.city = ""
+                            draft.county = ""
+                            draft.address = ""
+                            commit()
+                        },
+                        secondaryButton: .cancel(Text("取消")))
+                case .restorePostal:
+                    return Alert(
+                        title: Text("还原默认参数"),
+                        message: Text("网点客户号、密钥、接口地址都会恢复成内置默认值。"),
+                        primaryButton: .destructive(Text("还原")) {
+                            draft.senderNo = SenderProfile.defaultSenderNo
+                            draft.key = SenderProfile.defaultKey
+                            draft.endpoint = SenderProfile.defaultEndpoint
+                            commit()
+                        },
+                        secondaryButton: .cancel(Text("取消")))
+                }
             }
+            .onDisappear { commit() }
         }
         .navigationViewStyle(.stack)
     }
 
-    @ViewBuilder
-    private func fieldRow(_ title: String, value: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
-        if isEditing {
-            TextField(title, text: value).keyboardType(keyboard)
-        } else {
-            HStack {
-                Text(title).foregroundColor(.secondary)
-                Spacer()
-                Text(value.wrappedValue.isEmpty ? "未设置" : value.wrappedValue)
-                    .multilineTextAlignment(.trailing)
-                    .foregroundColor(.primary)
-                    .font(.caption)
-            }
+    private func commit() {
+        if sender != draft { sender = draft }
+    }
+
+    private func infoRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(title).foregroundColor(.secondary)
+            Spacer()
+            Text(value.isEmpty ? "未设置" : value)
+                .multilineTextAlignment(.trailing)
+                .foregroundColor(.primary)
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -713,6 +1131,7 @@ struct RecognizeSheet: View {
 
 struct PDFKitView: UIViewRepresentable {
     let data: Data
+    var interactive: Bool = true
 
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
@@ -721,6 +1140,8 @@ struct PDFKitView: UIViewRepresentable {
         view.displayDirection = .vertical
         view.backgroundColor = UIColor.secondarySystemBackground
         view.document = PDFDocument(data: data)
+        // 预览翻页时不接手势，左右 swipe 和下滑返回交给外层
+        view.isUserInteractionEnabled = interactive
         return view
     }
 
