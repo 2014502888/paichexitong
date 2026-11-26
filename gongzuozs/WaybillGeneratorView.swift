@@ -947,6 +947,7 @@ struct WaybillPreviewView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var current: Int
     @State private var pdfData: Data?
+    @State private var showShareOptions = false
 
     init(records: [WaybillRecord], startIndex: Int) {
         self.records = records
@@ -986,13 +987,18 @@ struct WaybillPreviewView: View {
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("面单预览")
             .navigationBarTitleDisplayMode(.inline)
+            .confirmationDialog("导出面单", isPresented: $showShareOptions, titleVisibility: .visible) {
+                Button("导出图片（PNG）") { shareImage() }
+                Button("导出 PDF") { sharePDF() }
+                Button("取消", role: .cancel) { }
+            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("关闭") { presentationMode.wrappedValue.dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        share()
+                        showShareOptions = true
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
@@ -1021,9 +1027,23 @@ struct WaybillPreviewView: View {
         current = next
     }
 
-    private func share() {
+    private func sharePDF() {
         guard let url = saveCurrentPDF() else { return }
         presentSystemShare([url])
+    }
+
+    private func shareImage() {
+        guard let rec = record,
+              let image = WaybillRenderer.renderImage(rec),
+              let data = image.pngData() else { return }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("面单_\(rec.product.title)_\(rec.waybillNo).png")
+        do {
+            try data.write(to: url)
+            presentSystemShare([url])
+        } catch {
+            return
+        }
     }
 
     private func saveCurrentPDF() -> URL? {

@@ -215,13 +215,14 @@ enum WaybillRenderer {
 
         case "barcode":
             guard let field = el.field, let key = fieldKey(field), let value = ctx[key], !value.isEmpty else { return }
-            guard let image = barcodeImage(value) else { return }
+            guard let image = barcodeImage(value, targetWidth: max(w, h)) else { return }
             let rect = CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
             if (el.rotation ?? 0) == 270 {
                 let rotated = rotateImage(image, degrees: -90)
                 rotated.draw(in: rect)
             } else {
-                let scale = min(rect.width / image.size.width, rect.height / image.size.height, 1.5)
+                // 按元素区域填满，不再限制 1.5 倍，否则条码又窄又矮
+                let scale = min(rect.width / image.size.width, rect.height / image.size.height)
                 let nw = max(1, image.size.width * scale)
                 let nh = max(1, image.size.height * scale)
                 image.draw(in: CGRect(x: x + (rect.width - nw) / 2, y: y + (rect.height - nh) / 2, width: nw, height: nh))
@@ -256,12 +257,15 @@ enum WaybillRenderer {
 
     // MARK: 条码（Code 128）
 
-    private static func barcodeImage(_ value: String) -> UIImage? {
+    private static func barcodeImage(_ value: String, targetWidth: CGFloat) -> UIImage? {
         guard let filter = CIFilter(name: "CICode128BarcodeGenerator") else { return nil }
         filter.setValue(Data(value.utf8), forKey: "inputMessage")
-        filter.setValue(6.0, forKey: "inputQuietSpace")
-        guard let output = filter.outputImage,
-              let cg = ciContext.createCGImage(output, from: output.extent) else { return nil }
+        filter.setValue(4.0, forKey: "inputQuietSpace")
+        guard let output = filter.outputImage else { return nil }
+        // 先按目标宽度放大位图再绘制，放大时不糊
+        let upscale = max(1, min(6, targetWidth / max(output.extent.width, 1)))
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: upscale, scaleY: upscale))
+        guard let cg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
         return UIImage(cgImage: cg)
     }
 
