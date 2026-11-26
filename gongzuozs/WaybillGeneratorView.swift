@@ -812,6 +812,7 @@ struct WaybillGeneratorView: View {
 struct ReceiverEditorView: View {
     @State private var draft: ReceiverEntry
     @State private var pasteText = ""
+    @State private var editorKey = 0
     var onSave: (ReceiverEntry) -> Void
     @Environment(\.presentationMode) private var presentationMode
 
@@ -829,6 +830,7 @@ struct ReceiverEditorView: View {
                             TextEditor(text: $pasteText)
                                 .font(.subheadline)
                                 .frame(minHeight: 110, maxHeight: 130)
+                                .id(editorKey)
                             if pasteText.isEmpty {
                                 Text("粘贴姓名[尾数]、手机号、省市区地址，自动拆到下面")
                                     .font(.footnote)
@@ -839,9 +841,10 @@ struct ReceiverEditorView: View {
                             }
                         }
 
-                        HStack {
+                        HStack(spacing: 12) {
                             Button {
                                 pasteText = ""
+                                editorKey += 1
                             } label: {
                                 Text("删除")
                                     .font(.body)
@@ -849,7 +852,25 @@ struct ReceiverEditorView: View {
                             }
                             .disabled(pasteText.isEmpty)
                             .opacity(pasteText.isEmpty ? 0.35 : 1)
-                            Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button {
+                                if canClearDraft {
+                                    clearDraft()
+                                } else if canRefillDraft {
+                                    applyRecognized()
+                                }
+                            } label: {
+                                Text(actionTitle)
+                                    .font(.subheadline)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(actionColor)
+                                    .foregroundColor(actionEnabled ? .white : .secondary)
+                                    .cornerRadius(8)
+                            }
+                            .disabled(!actionEnabled)
+
                             Button {
                                 pasteFromClipboard()
                             } label: {
@@ -857,20 +878,8 @@ struct ReceiverEditorView: View {
                                     .font(.body)
                                     .foregroundColor(.blue)
                             }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                         }
-
-                        Button {
-                            clearDraft()
-                        } label: {
-                            Text("清空以下内容")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(hasDraftContent ? Color.blue : Color.gray.opacity(0.3))
-                                .foregroundColor(hasDraftContent ? .white : .secondary)
-                                .cornerRadius(10)
-                        }
-                        .disabled(!hasDraftContent)
                     }
                     .padding(.vertical, 2)
                 }
@@ -942,6 +951,27 @@ struct ReceiverEditorView: View {
         !draft.name.isEmpty || !draft.mobile.isEmpty || !(draft.phoneExt ?? "").isEmpty
             || !draft.prov.isEmpty || !draft.city.isEmpty || !draft.county.isEmpty
             || !draft.address.isEmpty || !draft.skuName.isEmpty
+    }
+
+    private var canClearDraft: Bool { hasDraftContent }
+
+    /// 表单已被清空，但输入框里还有内容时，可以再次识别回填
+    private var canRefillDraft: Bool {
+        !hasDraftContent && !pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var actionEnabled: Bool { canClearDraft || canRefillDraft }
+
+    private var actionTitle: String {
+        if canClearDraft { return "清空以下内容" }
+        if canRefillDraft { return "再次自动填写" }
+        return "清空以下内容"
+    }
+
+    private var actionColor: Color {
+        if canClearDraft { return .blue }
+        if canRefillDraft { return .orange }
+        return Color.gray.opacity(0.3)
     }
 
     private func clearDraft() {
