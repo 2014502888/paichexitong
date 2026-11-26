@@ -21,9 +21,9 @@ enum WaybillProduct: String, CaseIterable, Codable, Identifiable {
 
     var detail: String {
         switch self {
-        case .parcel: return "9 开头 · 130*76 一联单"
-        case .standard: return "1 开头 · 130*76 一联单"
-        case .ecommerce: return "8 开头 · 130*76 一联单"
+        case .parcel: return "快递包裹 9 开头"
+        case .standard: return "标准快递 1 开头"
+        case .ecommerce: return "电商标快 8 开头"
         }
     }
 
