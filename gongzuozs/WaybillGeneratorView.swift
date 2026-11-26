@@ -693,17 +693,19 @@ struct WaybillGeneratorView: View {
         try? fm.removeItem(at: zipURL)
 
         var coordError: NSError?
+        var copyError: NSError?
         var copied = false
         NSFileCoordinator().coordinate(readingItemAt: dir, options: .forUploading, error: &coordError) { tempURL in
             do {
                 try fm.copyItem(at: tempURL, to: zipURL)
                 copied = true
             } catch {
-                coordError = error as NSError
+                copyError = error as NSError
             }
         }
         try? fm.removeItem(at: dir)
         if let coordError = coordError { throw coordError }
+        if let copyError = copyError { throw copyError }
         guard copied else {
             throw NSError(domain: "Waybill", code: -1,
                           userInfo: [NSLocalizedDescriptionKey: "打包失败"])
