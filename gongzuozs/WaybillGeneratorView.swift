@@ -204,6 +204,19 @@ struct WaybillGeneratorView: View {
     }
 
     private func pendingRow(_ receiver: ReceiverEntry) -> some View {
+        Group {
+            if pendingSelecting {
+                pendingContent(receiver)
+                    .contentShape(Rectangle())
+                    .onTapGesture { togglePending(receiver) }
+            } else {
+                pendingContent(receiver)
+            }
+        }
+        .listRowBackground(Color(UIColor.tertiarySystemFill))
+    }
+
+    private func pendingContent(_ receiver: ReceiverEntry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if pendingSelecting {
@@ -224,8 +237,15 @@ struct WaybillGeneratorView: View {
                     Button {
                         activeSheet = .receiver(receiver)
                     } label: {
-                        Text("编辑").font(.caption)
+                        Text("编辑")
+                            .font(.footnote)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.blue.opacity(0.12))
+                            .foregroundColor(.blue)
+                            .cornerRadius(6)
                     }
+                    .buttonStyle(.plain)
                 }
             }
             if !receiver.mobile.isEmpty {
@@ -248,8 +268,8 @@ struct WaybillGeneratorView: View {
                         Text(loadingId == receiver.id ? "生成中…" : "生成")
                             .font(.subheadline)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
                     .background(Color.blue.opacity(receiver.product.autoTakeEnabled ? 0.12 : 0.06))
                     .foregroundColor(receiver.product.autoTakeEnabled ? .blue : .gray)
                     .cornerRadius(8)
@@ -260,14 +280,14 @@ struct WaybillGeneratorView: View {
             }
         }
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard pendingSelecting, !batchRunning else { return }
-            if selectedPending.contains(receiver.id) {
-                selectedPending.remove(receiver.id)
-            } else {
-                selectedPending.insert(receiver.id)
-            }
+    }
+
+    private func togglePending(_ receiver: ReceiverEntry) {
+        guard pendingSelecting, !batchRunning else { return }
+        if selectedPending.contains(receiver.id) {
+            selectedPending.remove(receiver.id)
+        } else {
+            selectedPending.insert(receiver.id)
         }
     }
 
@@ -318,6 +338,19 @@ struct WaybillGeneratorView: View {
     }
 
     private func generatedRow(_ receiver: ReceiverEntry) -> some View {
+        Group {
+            if generatedSelecting {
+                generatedContent(receiver)
+                    .contentShape(Rectangle())
+                    .onTapGesture { toggleGenerated(receiver) }
+            } else {
+                generatedContent(receiver)
+            }
+        }
+        .listRowBackground(Color(UIColor.tertiarySystemFill))
+    }
+
+    private func generatedContent(_ receiver: ReceiverEntry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if generatedSelecting {
@@ -338,14 +371,28 @@ struct WaybillGeneratorView: View {
                     Button {
                         openPreview(receiver)
                     } label: {
-                        Text("预览").font(.caption)
+                        Text("预览")
+                            .font(.footnote)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.blue.opacity(0.12))
+                            .foregroundColor(.blue)
+                            .cornerRadius(6)
                     }
+                    .buttonStyle(.plain)
                     Button {
                         exportRecord = makeRecord(receiver)
                         showExportOptions = true
                     } label: {
-                        Text("导出").font(.caption)
+                        Text("导出")
+                            .font(.footnote)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.blue.opacity(0.12))
+                            .foregroundColor(.blue)
+                            .cornerRadius(6)
                     }
+                    .buttonStyle(.plain)
                 }
             }
             if !receiver.mobile.isEmpty {
@@ -379,14 +426,14 @@ struct WaybillGeneratorView: View {
             }
         }
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard generatedSelecting else { return }
-            if selectedGenerated.contains(receiver.id) {
-                selectedGenerated.remove(receiver.id)
-            } else {
-                selectedGenerated.insert(receiver.id)
-            }
+    }
+
+    private func toggleGenerated(_ receiver: ReceiverEntry) {
+        guard generatedSelecting else { return }
+        if selectedGenerated.contains(receiver.id) {
+            selectedGenerated.remove(receiver.id)
+        } else {
+            selectedGenerated.insert(receiver.id)
         }
     }
 
@@ -394,64 +441,78 @@ struct WaybillGeneratorView: View {
 
     @ViewBuilder
     private var bottomBar: some View {
-        if pendingSelecting {
-            HStack(spacing: 12) {
-                Text("已选 \(selectedPending.count) 个")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-                Spacer()
-                Button {
-                    batchGenerate()
-                } label: {
-                    Text(batchRunning ? "正在生成 \(batchDone)/\(batchTotal)" : "生成选中（\(selectedPending.count)）")
-                        .font(.subheadline)
-                        .padding(.horizontal, 18)
+        if pendingSelecting || generatedSelecting {
+            VStack(spacing: 8) {
+                if pendingSelecting {
+                    pendingBar
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(selectedPending.isEmpty || batchRunning)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(.bar)
-        } else if generatedSelecting {
-            HStack(spacing: 8) {
-                Button {
-                    copySelectedWaybills()
-                } label: {
-                    Text("复制单号（\(selectedGenerated.count)）")
-                        .font(.caption)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                if generatedSelecting {
+                    generatedBar
                 }
-                .buttonStyle(.bordered)
-                .disabled(selectedGenerated.isEmpty)
-
-                Button {
-                    exportSelectedImages()
-                } label: {
-                    Text("导出图片（\(selectedGenerated.count)）")
-                        .font(.caption)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(.bordered)
-                .disabled(selectedGenerated.isEmpty)
-
-                Button {
-                    exportSelectedPDF()
-                } label: {
-                    Text("导出 PDF（\(selectedGenerated.count)）")
-                        .font(.caption)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(.bordered)
-                .disabled(selectedGenerated.isEmpty)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .background(.bar)
         }
+    }
+
+    private var generateEnabled: Bool {
+        !selectedPending.isEmpty && !batchRunning
+    }
+
+    private var pendingBar: some View {
+        HStack(spacing: 12) {
+            Text("已选 \(selectedPending.count) 个")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            Spacer()
+            Button {
+                batchGenerate()
+            } label: {
+                Text(batchRunning ? "正在生成 \(batchDone)/\(batchTotal)" : "生成选中（\(selectedPending.count)）")
+                    .font(.subheadline)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.plain)
+            .background(Color.blue.opacity(generateEnabled ? 0.85 : 0.10))
+            .foregroundColor(generateEnabled ? .white : .secondary)
+            .cornerRadius(8)
+            .disabled(!generateEnabled)
+        }
+    }
+
+    private var generatedBar: some View {
+        HStack(spacing: 8) {
+            bottomAction("复制单号（\(selectedGenerated.count)）",
+                         enabled: !selectedGenerated.isEmpty) {
+                copySelectedWaybills()
+            }
+            bottomAction("导出图片（\(selectedGenerated.count)）",
+                         enabled: !selectedGenerated.isEmpty) {
+                exportSelectedImages()
+            }
+            bottomAction("导出 PDF（\(selectedGenerated.count)）",
+                         enabled: !selectedGenerated.isEmpty) {
+                exportSelectedPDF()
+            }
+        }
+    }
+
+    private func bottomAction(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+        }
+        .buttonStyle(.plain)
+        .background(Color.blue.opacity(enabled ? 0.15 : 0.05))
+        .foregroundColor(enabled ? .blue : .secondary)
+        .cornerRadius(8)
+        .disabled(!enabled)
     }
 
     // MARK: 逻辑
@@ -967,15 +1028,19 @@ struct WaybillSettingsView: View {
                                     .joined(separator: " "))
                         infoRow("详细地址", draft.address)
                     }
-                    Button(role: .destructive) {
-                        activeAlert = .clearSender
-                    } label: {
-                        Text("清空全部参数")
+                    if isEditing {
+                        Button(role: .destructive) {
+                            activeAlert = .clearSender
+                        } label: {
+                            Text("清空全部参数")
+                        }
                     }
                 } header: {
                     Text("寄件人")
                 } footer: {
-                    Text("清空只清姓名、手机、省市区和详细地址，不影响下面的邮政接口。")
+                    if isEditing {
+                        Text("清空只清姓名、手机、省市区和详细地址，不影响下面的邮政接口。")
+                    }
                 }
 
                 Section {
@@ -988,15 +1053,19 @@ struct WaybillSettingsView: View {
                         infoRow("密钥", draft.key)
                         infoRow("接口地址", draft.endpoint)
                     }
-                    Button(role: .destructive) {
-                        activeAlert = .restorePostal
-                    } label: {
-                        Text("还原默认参数")
+                    if isEditing {
+                        Button(role: .destructive) {
+                            activeAlert = .restorePostal
+                        } label: {
+                            Text("还原默认参数")
+                        }
                     }
                 } header: {
                     Text("邮政接口")
                 } footer: {
-                    Text("只影响取号用的网点参数，点「还原默认参数」恢复内置正式网点。")
+                    if isEditing {
+                        Text("只影响取号用的网点参数，点「还原默认参数」恢复内置正式网点。")
+                    }
                 }
             }
             .navigationTitle("设置")
