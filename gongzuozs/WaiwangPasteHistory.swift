@@ -142,7 +142,7 @@ struct WaiwangPasteHistoryView: View {
                             ForEach(group.items) { item in
                                 historyRow(item)
                                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                        // 与单号条码历史一致：普通按钮 + 红色 tint，不用 role: .destructive，
+                                        // 与条码生成历史一致：普通按钮 + 红色 tint，不用 role: .destructive，
                                         // 避免系统先播删除动画造成行闪动/卡死；点按后走二次确认
                                         Button {
                                             let pending = item

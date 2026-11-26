@@ -116,7 +116,7 @@ struct DanhaoHistoryView: View {
                     .listStyle(.plain)
                 }
             }
-            .navigationTitle("单号条码历史")
+            .navigationTitle("条码生成历史")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -141,7 +141,7 @@ struct DanhaoHistoryView: View {
         .sheet(item: $detailEntry) { entry in
             NavigationView {
                 DanhaoBarcodeDetailView(codes: entry.codes, startIndex: 0)
-                    .navigationTitle("单号条码")
+                    .navigationTitle("条码生成")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .navigationBarLeading) {
@@ -197,7 +197,7 @@ struct DanhaoHistoryView: View {
     private func confirmClear() {
         guard !entries.isEmpty else { return }
         let alert = UIAlertController(
-            title: "清空单号条码历史",
+            title: "清空条码生成历史",
             message: "将删除全部 \(entries.count) 条记录，并同时删除本地缓存的条码图片，清空后不可恢复。",
             preferredStyle: .alert
         )

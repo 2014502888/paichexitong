@@ -3,7 +3,7 @@ import UIKit
 import CoreImage
 import Photos
 
-// MARK: - 单号条码模块（Code 128 + 二维码，支持批量、历史、导出）
+// MARK: - 条码生成模块（Code 128 + 二维码，支持批量、历史、导出）
 
 struct DanhaoBarcodeView: View {
 
@@ -23,11 +23,13 @@ struct DanhaoBarcodeView: View {
     private enum DanhaoSheet: Identifiable {
         case detail(Int)
         case history
+        case generator
 
         var id: String {
             switch self {
             case .detail(let index): return "detail-\(index)"
             case .history: return "history"
+            case .generator: return "generator"
             }
         }
     }
@@ -37,7 +39,7 @@ struct DanhaoBarcodeView: View {
             inputSection
             resultList
         }
-        .navigationTitle("单号条码")
+        .navigationTitle("条码生成")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
@@ -70,6 +72,14 @@ struct DanhaoBarcodeView: View {
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 16) {
+                    Button {
+                        activeSheet = .generator
+                    } label: {
+                        Text("生成")
+                            .font(.body)
+                            .foregroundColor(.blue)
+                    }
+
                     Button {
                         activeSheet = .history
                     } label: {
@@ -107,7 +117,7 @@ struct DanhaoBarcodeView: View {
             case .detail(let index):
                 NavigationView {
                     DanhaoBarcodeDetailView(codes: codes, startIndex: index)
-                        .navigationTitle("单号条码")
+                        .navigationTitle("条码生成")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .navigationBarLeading) {
@@ -134,6 +144,9 @@ struct DanhaoBarcodeView: View {
 
             case .history:
                 DanhaoHistoryView()
+
+            case .generator:
+                WaybillGeneratorView()
             }
         }
         .overlay(exportingOverlay)
@@ -216,46 +229,46 @@ struct DanhaoBarcodeView: View {
     // MARK: - 单号列表
 
     private var resultList: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                if codes.isEmpty {
-                    Text("生成后在这里显示单号")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 64)
-                } else {
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(codes.enumerated()), id: \.offset) { index, code in
-                            Button {
-                                activeSheet = .detail(index)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Text(code)
-                                        .font(.system(size: 17, weight: .medium, design: .monospaced))
-                                        .foregroundColor(.primary)
-                                    Spacer(minLength: 8)
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(.secondary)
+        Group {
+            if codes.isEmpty {
+                // 空态：静态占位，不挂 ScrollView，空白区不会有橡皮筋回弹（与外网查询一致）
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(codes.enumerated()), id: \.offset) { index, code in
+                                Button {
+                                    activeSheet = .detail(index)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Text(code)
+                                            .font(.system(size: 17, weight: .medium, design: .monospaced))
+                                            .foregroundColor(.primary)
+                                        Spacer(minLength: 8)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .frame(height: 50)
+                                    .contentShape(Rectangle())
                                 }
-                                .padding(.horizontal, 16)
-                                .frame(height: 50)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(PlainButtonStyle())
+                                .buttonStyle(PlainButtonStyle())
 
-                            if index < codes.count - 1 {
-                                Divider()
-                                    .padding(.leading, 16)
+                                if index < codes.count - 1 {
+                                    Divider()
+                                        .padding(.leading, 16)
+                                }
                             }
                         }
+                        .id("listTop")
                     }
-                    .id("listTop")
+                    .onChange(of: codes.count) { _ in
+                        proxy.scrollTo("listTop", anchor: .top)
+                    }
                 }
-            }
-            .onChange(of: codes.count) { _ in
-                proxy.scrollTo("listTop", anchor: .top)
             }
         }
     }
@@ -803,7 +816,7 @@ enum DanhaoExporter {
             for page in 0..<pageCount {
                 context.beginPage()
 
-                let title = "单号条码  \(page + 1)/\(pageCount)"
+                let title = "条码生成  \(page + 1)/\(pageCount)"
                 (title as NSString).draw(
                     at: CGPoint(x: 24, y: 18),
                     withAttributes: [

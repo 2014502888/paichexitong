@@ -1,0 +1,296 @@
+import UIKit
+import CoreImage
+
+// MARK: - 面单模板渲染（模板来自原 Windows 软件 report/*.fr3 解析出的 JSON，300dpi 坐标系）
+
+struct WaybillFont: Decodable {
+    let name: String?
+    let size: Double?
+    let bold: Bool?
+}
+
+struct WaybillElement: Decodable {
+    let kind: String
+    let name: String?
+    let left: Double?
+    let top: Double?
+    let w: Double?
+    let h: Double?
+    let text: String?
+    let datafield: String?
+    let font: WaybillFont?
+    let halign: String?
+    let valign: String?
+    let rotation: Double?
+    let wordwrap: Bool?
+    let field: String?
+    let showtext: Bool?
+    let zoom: Double?
+    let barType: String?
+    let shape: String?
+    let framew: Double?
+    let diagonal: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case kind = "type"
+        case name, left, top, w, h, text, datafield, font, halign, valign, rotation, wordwrap
+        case field, showtext, zoom, shape, framew, diagonal
+        case barType = "bartype"
+    }
+}
+
+struct WaybillTemplate: Decodable {
+    let paperWMm: Double
+    let paperHMm: Double
+    let elements: [WaybillElement]
+
+    enum CodingKeys: String, CodingKey {
+        case paperWMm = "paper_w_mm"
+        case paperHMm = "paper_h_mm"
+        case elements
+    }
+}
+
+enum WaybillRenderer {
+
+    private static var cache: [String: WaybillTemplate] = [:]
+    private static let ciContext = CIContext(options: nil)
+    private static let dpi: CGFloat = 300
+    private static let mmPerInch: CGFloat = 25.4
+
+    static func loadTemplate(key: String) -> WaybillTemplate? {
+        if let cached = cache[key] { return cached }
+        let bundle = Bundle.main
+        let url = bundle.url(forResource: key, withExtension: "json", subdirectory: "Templates")
+            ?? bundle.url(forResource: key, withExtension: "json")
+        guard let url, let data = try? Data(contentsOf: url),
+              let tpl = try? JSONDecoder().decode(WaybillTemplate.self, from: data) else { return nil }
+        cache[key] = tpl
+        return tpl
+    }
+
+    // MARK: 字段上下文
+
+    static func context(for record: WaybillRecord) -> [String: String] {
+        let now = Date()
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy.MM.dd"
+        let tf = DateFormatter()
+        tf.locale = Locale(identifier: "en_US_POSIX")
+        tf.dateFormat = "HH:mm:ss"
+
+        return [
+            "receiver_name": record.receiver.name,
+            "receiver_mobile": record.receiver.mobile,
+            "receiver_full_addr": record.receiver.fullAddress,
+            "receiver_unit": "",
+            "sender_name": record.sender.name,
+            "sender_mobile": record.sender.mobile,
+            "sender_full_addr": record.sender.fullAddress,
+            "sender_unit": "",
+            "waybill_no": record.waybillNo,
+            "route_code": record.routeCode,
+            "mark_dest": record.markDest,
+            "sku_name": record.receiver.skuName,
+            "YYS": "已验视",
+            "order_sn": "",
+            "Date": df.string(from: now),
+            "Time": tf.string(from: now),
+            "Line": "1",
+            "总页数": "1"
+        ]
+    }
+
+    private static func fieldKey(_ datafield: String?) -> String? {
+        switch datafield ?? "" {
+        case "SHXM": return "receiver_name"
+        case "SHDH": return "receiver_mobile"
+        case "SHDZ": return "receiver_full_addr"
+        case "SHDW": return "receiver_unit"
+        case "FHXM": return "sender_name"
+        case "FHDH": return "sender_mobile"
+        case "FHDZ": return "sender_full_addr"
+        case "FHDW": return "sender_unit"
+        case "YDH": return "waybill_no"
+        case "DTB1": return "route_code"
+        case "DTB2": return "mark_dest"
+        case "NJMC": return "sku_name"
+        case "YYS": return "YYS"
+        case "DDH": return "order_sn"
+        default: return nil
+        }
+    }
+
+    private static func resolveText(_ el: WaybillElement, ctx: [String: String]) -> String {
+        if let df = el.datafield, !df.isEmpty {
+            if let key = fieldKey(df) { return ctx[key] ?? "" }
+            return ""
+        }
+        var t = el.text ?? ""
+        t = t.replacingOccurrences(of: "[Date]", with: ctx["Date"] ?? "")
+        t = t.replacingOccurrences(of: "[Time]", with: ctx["Time"] ?? "")
+        t = t.replacingOccurrences(of: "[Line]", with: ctx["Line"] ?? "1")
+        t = t.replacingOccurrences(of: "[总页数]", with: ctx["总页数"] ?? "1")
+        return t
+    }
+
+    // MARK: 预览图（300dpi 位图）
+
+    static func renderImage(_ record: WaybillRecord) -> UIImage? {
+        guard let tpl = loadTemplate(key: record.product.templateKey) else { return nil }
+        let w = CGFloat(tpl.paperWMm) * dpi / mmPerInch
+        let h = CGFloat(tpl.paperHMm) * dpi / mmPerInch
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
+        let ctxMap = context(for: record)
+
+        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { rendererCtx in
+            let cg = rendererCtx.cgContext
+            UIColor.white.setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            UIColor.black.setStroke()
+            for el in tpl.elements {
+                drawElement(el, cg: cg, ctx: ctxMap, pageW: w, pageH: h)
+            }
+        }
+    }
+
+    private static func drawElement(_ el: WaybillElement, cg: CGContext, ctx: [String: String], pageW: CGFloat, pageH: CGFloat) {
+        let x = CGFloat(el.left ?? 0)
+        let y = CGFloat(el.top ?? 0)
+        let w = CGFloat(el.w ?? 0)
+        let h = CGFloat(el.h ?? 0)
+        if x >= pageW || y >= pageH { return }
+        if el.kind != "line" && (w <= 0 || h <= 0) { return }
+
+        switch el.kind {
+        case "text":
+            let text = resolveText(el, ctx: ctx)
+            if text.isEmpty { return }
+            var sizePt = CGFloat(el.font?.size ?? 12)
+            if el.datafield == "SHDZ" && text.count > 70 { sizePt *= 0.75 }
+            let px = sizePt * dpi / 72
+            let weight: UIFont.Weight = (el.font?.bold ?? false) ? .bold : .regular
+            let font = UIFont.systemFont(ofSize: px, weight: weight)
+            let para = NSMutableParagraphStyle()
+            if el.halign == "haCenter" { para.alignment = .center }
+            else if el.halign == "haRight" { para.alignment = .right }
+            para.lineBreakMode = .byCharWrapping
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font, .foregroundColor: UIColor.black, .paragraphStyle: para
+            ]
+            let rect = CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
+
+            if (el.rotation ?? 0) == 270 {
+                let tmpFmt = UIGraphicsImageRendererFormat()
+                tmpFmt.scale = 1
+                let tmp = UIGraphicsImageRenderer(size: CGSize(width: max(w, 1), height: max(h, 1)), format: tmpFmt).image { c in
+                    UIColor.white.setFill()
+                    c.fill(CGRect(x: 0, y: 0, width: max(w, 1), height: max(h, 1)))
+                    (text as NSString).draw(in: CGRect(x: 0, y: 0, width: max(w, 1), height: max(h, 1)), withAttributes: attrs)
+                }
+                let rotated = rotateImage(tmp, degrees: -90)
+                rotated.draw(in: rect)
+                return
+            }
+
+            var drawY = y
+            if el.valign == "vaCenter" {
+                let bounding = (text as NSString).boundingRect(
+                    with: CGSize(width: max(w, 1), height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: attrs, context: nil)
+                if bounding.height < h {
+                    drawY = y + (h - bounding.height) / 2
+                }
+            }
+            (text as NSString).draw(
+                with: CGRect(x: x, y: drawY, width: max(w, 1), height: max(h, 1)),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: attrs, context: nil)
+
+        case "barcode":
+            guard let field = el.field, let key = fieldKey(field), let value = ctx[key], !value.isEmpty else { return }
+            guard let image = barcodeImage(value) else { return }
+            let rect = CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
+            if (el.rotation ?? 0) == 270 {
+                let rotated = rotateImage(image, degrees: -90)
+                rotated.draw(in: rect)
+            } else {
+                let scale = min(rect.width / image.size.width, rect.height / image.size.height, 1.5)
+                let nw = max(1, image.size.width * scale)
+                let nh = max(1, image.size.height * scale)
+                image.draw(in: CGRect(x: x + (rect.width - nw) / 2, y: y + (rect.height - nh) / 2, width: nw, height: nh))
+            }
+
+        case "line":
+            cg.setStrokeColor(UIColor.black.cgColor)
+            cg.setLineWidth(1)
+            if w >= h {
+                cg.move(to: CGPoint(x: x, y: y + h / 2))
+                cg.addLine(to: CGPoint(x: x + w, y: y + h / 2))
+            } else {
+                cg.move(to: CGPoint(x: x + w / 2, y: y))
+                cg.addLine(to: CGPoint(x: x + w / 2, y: y + h))
+            }
+            cg.strokePath()
+
+        case "shape":
+            cg.setStrokeColor(UIColor.black.cgColor)
+            cg.setLineWidth(CGFloat(el.framew ?? 1))
+            let rect = CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
+            if el.shape == "skEllipse" {
+                cg.strokeEllipse(in: rect)
+            } else {
+                cg.stroke(rect)
+            }
+
+        default:
+            break // picture 元素（logo 等）暂不绘制
+        }
+    }
+
+    // MARK: 条码（Code 128）
+
+    private static func barcodeImage(_ value: String) -> UIImage? {
+        guard let filter = CIFilter(name: "CICode128BarcodeGenerator") else { return nil }
+        filter.setValue(Data(value.utf8), forKey: "inputMessage")
+        filter.setValue(6.0, forKey: "inputQuietSpace")
+        guard let output = filter.outputImage,
+              let cg = ciContext.createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    private static func rotateImage(_ image: UIImage, degrees: CGFloat) -> UIImage {
+        let radians = degrees * .pi / 180
+        let rotatedSize = CGRect(origin: .zero, size: image.size)
+            .applying(CGAffineTransform(rotationAngle: radians)).size
+        let size = CGSize(width: abs(rotatedSize.width), height: abs(rotatedSize.height))
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: fmt).image { c in
+            let cg = c.cgContext
+            cg.translateBy(x: size.width / 2, y: size.height / 2)
+            cg.rotate(by: radians)
+            image.draw(in: CGRect(x: -image.size.width / 2, y: -image.size.height / 2,
+                                  width: image.size.width, height: image.size.height))
+        }
+    }
+
+    // MARK: PDF（76×130mm 单页，可直接打印）
+
+    static func renderPDF(_ record: WaybillRecord) -> Data? {
+        guard let tpl = loadTemplate(key: record.product.templateKey),
+              let image = renderImage(record) else { return nil }
+        let page = CGRect(x: 0, y: 0,
+                          width: CGFloat(tpl.paperWMm) * 72 / mmPerInch,
+                          height: CGFloat(tpl.paperHMm) * 72 / mmPerInch)
+        return UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
+            ctx.beginPage()
+            image.draw(in: page)
+        }
+    }
+}

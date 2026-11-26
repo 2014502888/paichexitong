@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 
-/// 单号条码/二维码磁盘缓存。
+/// 条码生成/二维码磁盘缓存。
 /// - 生成后全量预写，详情页读盘优先，滑动不再现算
 /// - 自然日过期：跨天后首次进 App / 模块 / 历史时，把旧目录整体改名成 trash、新建空目录，再后台删除旧目录
 final class DanhaoImageCache {
