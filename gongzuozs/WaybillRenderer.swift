@@ -218,8 +218,18 @@ enum WaybillRenderer {
             guard let image = barcodeImage(value, targetWidth: max(w, h)) else { return }
             let rect = CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
             if (el.rotation ?? 0) == 270 {
+                // 竖排条码：旋转后按比例缩放居中，直接铺满元素框会横向压扁成条纹
                 let rotated = rotateImage(image, degrees: -90)
-                rotated.draw(in: rect)
+                let rw = rotated.size.width
+                let rh = rotated.size.height
+                if rw > 0 && rh > 0 {
+                    let scale = min(rect.width / rw, rect.height / rh)
+                    let nw = max(1, rw * scale)
+                    let nh = max(1, rh * scale)
+                    rotated.draw(in: CGRect(x: x + (rect.width - nw) / 2,
+                                            y: y + (rect.height - nh) / 2,
+                                            width: nw, height: nh))
+                }
             } else {
                 // 按元素区域填满，不再限制 1.5 倍，否则条码又窄又矮
                 let scale = min(rect.width / image.size.width, rect.height / image.size.height)
