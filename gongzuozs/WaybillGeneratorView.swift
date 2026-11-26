@@ -824,21 +824,7 @@ struct ReceiverEditorView: View {
         NavigationView {
             Form {
                 Section {
-                    HStack(alignment: .top, spacing: 8) {
-                        Button {
-                            pasteText = ""
-                        } label: {
-                            Text("清空")
-                                .font(.footnote)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(Color(UIColor.tertiarySystemFill))
-                                .foregroundColor(pasteText.isEmpty ? .secondary : .primary)
-                                .cornerRadius(6)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(pasteText.isEmpty)
-
+                    VStack(spacing: 10) {
                         ZStack(alignment: .topLeading) {
                             TextEditor(text: $pasteText)
                                 .font(.subheadline)
@@ -853,22 +839,40 @@ struct ReceiverEditorView: View {
                             }
                         }
 
-                        Button {
-                            pasteFromClipboard()
-                        } label: {
-                            Text("粘贴")
-                                .font(.footnote)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(Color.blue.opacity(0.15))
-                                .foregroundColor(.blue)
-                                .cornerRadius(6)
+                        HStack {
+                            Button {
+                                pasteText = ""
+                            } label: {
+                                Text("删除")
+                                    .font(.body)
+                                    .foregroundColor(.blue)
+                            }
+                            .disabled(pasteText.isEmpty)
+                            .opacity(pasteText.isEmpty ? 0.35 : 1)
+                            Spacer()
+                            Button {
+                                pasteFromClipboard()
+                            } label: {
+                                Text("粘贴")
+                                    .font(.body)
+                                    .foregroundColor(.blue)
+                            }
                         }
-                        .buttonStyle(.plain)
+
+                        Button {
+                            clearDraft()
+                        } label: {
+                            Text("清空以下内容")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(hasDraftContent ? Color.blue : Color.gray.opacity(0.3))
+                                .foregroundColor(hasDraftContent ? .white : .secondary)
+                                .cornerRadius(10)
+                        }
+                        .disabled(!hasDraftContent)
                     }
                     .padding(.vertical, 2)
-                } footer: {
-                    Text("输入框有内容就自动识别填表，也可以点右边「粘贴」读剪贴板。")
                 }
 
                 Section(header: Text("面单类型")) {
@@ -879,20 +883,15 @@ struct ReceiverEditorView: View {
                     }
                 }
                 Section(header: Text("收件人")) {
-                    HStack(spacing: 8) {
-                        TextField("姓名", text: $draft.name)
+                    HStack(spacing: 6) {
+                        compactField("姓名", text: $draft.name, width: 62)
+                        compactField("手机号", text: $draft.mobile, keyboard: .numberPad)
                             .frame(maxWidth: .infinity)
-                        TextField("手机号", text: $draft.mobile)
-                            .keyboardType(.numberPad)
-                            .frame(maxWidth: .infinity)
-                        TextField("尾数", text: Binding(
+                        compactField("虚拟号转尾数", text: Binding(
                             get: { draft.phoneExt ?? "" },
                             set: { draft.phoneExt = $0.isEmpty ? nil : $0 }
-                        ))
-                        .keyboardType(.numberPad)
-                        .frame(maxWidth: .infinity)
+                        ), keyboard: .numberPad, width: 116)
                     }
-                    .font(.subheadline)
                 }
                 Section {
                     AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
@@ -937,6 +936,38 @@ struct ReceiverEditorView: View {
         if !first.city.isEmpty { draft.city = first.city }
         if !first.county.isEmpty { draft.county = first.county }
         if !first.address.isEmpty { draft.address = first.address }
+    }
+
+    private var hasDraftContent: Bool {
+        !draft.name.isEmpty || !draft.mobile.isEmpty || !(draft.phoneExt ?? "").isEmpty
+            || !draft.prov.isEmpty || !draft.city.isEmpty || !draft.county.isEmpty
+            || !draft.address.isEmpty || !draft.skuName.isEmpty
+    }
+
+    private func clearDraft() {
+        draft.name = ""
+        draft.mobile = ""
+        draft.phoneExt = nil
+        draft.prov = ""
+        draft.city = ""
+        draft.county = ""
+        draft.address = ""
+        draft.skuName = ""
+    }
+
+    private func compactField(_ placeholder: String,
+                              text: Binding<String>,
+                              keyboard: UIKeyboardType = .default,
+                              width: CGFloat? = nil) -> some View {
+        TextField(placeholder, text: text)
+            .keyboardType(keyboard)
+            .font(.footnote)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
+            .background(Color(UIColor.secondarySystemBackground))
+            .cornerRadius(6)
+            .frame(width: width)
     }
 }
 
