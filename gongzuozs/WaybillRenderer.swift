@@ -274,7 +274,7 @@ enum WaybillRenderer {
         guard let output = filter.outputImage else { return nil }
         // 先按目标宽度放大位图再绘制，放大时不糊
         let upscale = max(1, min(6, targetWidth / max(output.extent.width, 1)))
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: upscale, scaleY: upscale))
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: upscale, y: upscale))
         guard let cg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
         return UIImage(cgImage: cg)
     }
