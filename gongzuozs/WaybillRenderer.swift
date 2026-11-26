@@ -82,7 +82,7 @@ enum WaybillRenderer {
 
         return [
             "receiver_name": record.receiver.name,
-            "receiver_mobile": record.receiver.mobile,
+            "receiver_mobile": record.receiver.displayMobile,
             "receiver_full_addr": record.receiver.fullAddress,
             "receiver_unit": "",
             "sender_name": record.sender.name,
@@ -171,6 +171,8 @@ enum WaybillRenderer {
             if text.isEmpty { return }
             var sizePt = CGFloat(el.font?.size ?? 12)
             if el.datafield == "SHDZ" && text.count > 70 { sizePt *= 0.75 }
+            // 手机号带「转分机尾数」时变长，缩字号避免溢出
+            if el.datafield == "SHDH" && text.count > 11 { sizePt *= 0.72 }
             let px = sizePt * dpi / 72
             let weight: UIFont.Weight = (el.font?.bold ?? false) ? .bold : .regular
             let font = UIFont.systemFont(ofSize: px, weight: weight)

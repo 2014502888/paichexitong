@@ -48,15 +48,19 @@ enum WaybillProduct: String, CaseIterable, Codable, Identifiable {
 }
 
 struct SenderProfile: Codable, Equatable {
+    static let defaultSenderNo = "1100079970565"
+    static let defaultKey = "c410ff1d7d019db31a16147acbf599b9"
+    static let defaultEndpoint = "http://211.156.195.180/eis-itf-webext/interface"
+
     var name: String = ""
     var mobile: String = ""
     var prov: String = "福建省"
     var city: String = "泉州市"
     var county: String = ""
     var address: String = ""
-    var senderNo: String = "1100079970565"
-    var key: String = "c410ff1d7d019db31a16147acbf599b9"
-    var endpoint: String = "http://211.156.195.180/eis-itf-webext/interface"
+    var senderNo: String = SenderProfile.defaultSenderNo
+    var key: String = SenderProfile.defaultKey
+    var endpoint: String = SenderProfile.defaultEndpoint
 
     var fullAddress: String {
         var parts: [String] = []
@@ -80,6 +84,8 @@ struct ReceiverEntry: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var name: String = ""
     var mobile: String = ""
+    /// 虚拟号分机尾数（如 17269040234 的 2657），取号只传主号，面单显示「主号转尾数」
+    var phoneExt: String? = nil
     var prov: String = ""
     var city: String = ""
     var county: String = ""
@@ -99,6 +105,14 @@ struct ReceiverEntry: Codable, Identifiable, Equatable {
         }
         if !tail.isEmpty { parts.append(tail) }
         return parts.joined(separator: " ")
+    }
+
+    /// 面单/导出显示用：有分机尾数时拼成「主号转尾数」
+    var displayMobile: String {
+        if let ext = phoneExt?.trimmingCharacters(in: .whitespacesAndNewlines), !ext.isEmpty {
+            return mobile + "转" + ext
+        }
+        return mobile
     }
 
     var isValid: Bool {
