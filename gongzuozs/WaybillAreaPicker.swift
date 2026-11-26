@@ -29,12 +29,10 @@ struct AreaPickerRow: View {
 
             if manual {
                 HStack(spacing: 6) {
-                    TextField("省", text: $prov)
-                    TextField("市", text: $city)
-                    TextField("区/县", text: $county)
+                    manualField("省", text: $prov)
+                    manualField("市", text: $city)
+                    manualField("区/县", text: $county)
                 }
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 13))
             } else {
                 HStack(spacing: 6) {
                     regionMenu(title: prov, placeholder: "省", options: parser.provinceNames()) { name in
@@ -66,22 +64,7 @@ struct AreaPickerRow: View {
                 Button(name) { onSelect(name) }
             }
         } label: {
-            HStack(spacing: 4) {
-                Text(title.isEmpty ? placeholder : title)
-                    .font(.system(size: 13))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .foregroundColor(title.isEmpty ? Color.secondary : Color.primary)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9))
-                    .foregroundColor(.secondary)
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity)
-            .background(Color(UIColor.secondarySystemBackground))
-            .cornerRadius(6)
+            menuLabel(title: title, placeholder: placeholder)
         }
     }
 
@@ -100,23 +83,41 @@ struct AreaPickerRow: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Text(county.isEmpty ? (cityEmpty ? "区/县（可跳过市）" : "区/县") : county)
-                    .font(.system(size: 13))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .foregroundColor(county.isEmpty ? Color.secondary : Color.primary)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9))
-                    .foregroundColor(.secondary)
-            }
+            menuLabel(title: county, placeholder: cityEmpty ? "区/县（可跳过市）" : "区/县")
+        }
+    }
+
+    private func manualField(_ placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text)
+            .font(.system(size: 13))
+            .foregroundColor(.primary)
             .padding(.horizontal, 7)
             .padding(.vertical, 7)
-            .frame(maxWidth: .infinity)
+            .frame(minHeight: 36)
             .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(6)
+    }
+
+    /// 下拉显示的标签，长地名自动两行；文字用主色，浅色/深色跟随系统
+    private func menuLabel(title: String, placeholder: String) -> some View {
+        HStack(spacing: 4) {
+            Text(title.isEmpty ? placeholder : title)
+                .font(.system(size: 13))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundColor(title.isEmpty ? Color.primary.opacity(0.5) : Color.primary)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9))
+                .foregroundColor(.secondary)
         }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .background(Color(UIColor.secondarySystemBackground))
+        .cornerRadius(6)
     }
 
     /// 手动输入切回下拉前检查：标准全名才允许，匹配不到就留在手动模式

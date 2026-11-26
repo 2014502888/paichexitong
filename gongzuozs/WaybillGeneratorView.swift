@@ -2,6 +2,24 @@ import SwiftUI
 import UIKit
 import PDFKit
 
+/// 统一从最顶层控制器弹系统分享：UIActivityViewController 塞在 SwiftUI sheet 里，
+/// 用户关掉分享后 sheet 状态容易卡住，导致后续点预览/编辑又弹出旧的分享面板。
+func presentSystemShare(_ items: [Any]) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let keyWindow = scene.windows.first(where: { $0.isKeyWindow }),
+              let root = keyWindow.rootViewController else { return }
+        var top = root
+        while let presented = top.presentedViewController { top = presented }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let popover = vc.popoverPresentationController {
+            popover.sourceView = top.view
+            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+        }
+        top.present(vc, animated: true)
+    }
+}
+
 // MARK: - 单号生成（对应主页「条码生成」里的「生成」入口）
 
 struct WaybillGeneratorView: View {
@@ -9,6 +27,8 @@ struct WaybillGeneratorView: View {
     @Environment(\.presentationMode) private var presentationMode
 
     @State private var activeSheet: GeneratorSheet?
+    @State private var exportRecord: WaybillRecord?
+    @State private var showExportOptions = false
     @State private var loadingId: UUID?
     @State private var alertText = ""
     @State private var showAlert = false
@@ -17,7 +37,6 @@ struct WaybillGeneratorView: View {
         case sender
         case receiver(ReceiverEntry)
         case preview(WaybillRecord)
-        case share([Any])
         case recognize
 
         var id: String {
@@ -25,7 +44,6 @@ struct WaybillGeneratorView: View {
             case .sender: return "sender"
             case .receiver(let r): return "receiver-\(r.id.uuidString)"
             case .preview(let r): return "preview-\(r.id.uuidString)"
-            case .share: return "share"
             case .recognize: return "recognize"
             }
         }
@@ -56,13 +74,18 @@ struct WaybillGeneratorView: View {
                     }
                 case .preview(let record):
                     WaybillPreviewView(record: record)
-                case .share(let items):
-                    ShareSheet(items: items)
                 case .recognize:
                     RecognizeSheet { entries in
                         store.receivers.append(contentsOf: entries)
                     }
                 }
+            }
+            .confirmationDialog("导出面单", isPresented: $showExportOptions, titleVisibility: .visible) {
+                if let record = exportRecord {
+                    Button("导出图片（PNG）") { exportImage(record) }
+                    Button("导出 PDF") { exportPDF(record) }
+                }
+                Button("取消", role: .cancel) { exportRecord = nil }
             }
             .alert(isPresented: $showAlert) {
                 Alert(title: Text("提示"), message: Text(alertText), dismissButton: .default(Text("好")))
@@ -203,7 +226,8 @@ struct WaybillGeneratorView: View {
                         Text("预览").font(.caption)
                     }
                     Button {
-                        sharePDF(receiver)
+                        exportRecord = makeRecord(receiver)
+                        showExportOptions = true
                     } label: {
                         Text("导出").font(.caption)
                     }
@@ -286,39 +310,52 @@ struct WaybillGeneratorView: View {
         }
     }
 
-    private func preview(_ receiver: ReceiverEntry) {
-        guard !receiver.waybillNo.isEmpty else { return }
-        let record = WaybillRecord(
+    private func makeRecord(_ receiver: ReceiverEntry) -> WaybillRecord {
+        WaybillRecord(
             product: receiver.product,
             waybillNo: receiver.waybillNo,
             routeCode: receiver.routeCode,
             markDest: receiver.markDest,
             receiver: receiver,
             sender: store.sender)
-        activeSheet = .preview(record)
     }
 
-    private func sharePDF(_ receiver: ReceiverEntry) {
+    private func preview(_ receiver: ReceiverEntry) {
         guard !receiver.waybillNo.isEmpty else { return }
-        let record = WaybillRecord(
-            product: receiver.product,
-            waybillNo: receiver.waybillNo,
-            routeCode: receiver.routeCode,
-            markDest: receiver.markDest,
-            receiver: receiver,
-            sender: store.sender)
+        activeSheet = .preview(makeRecord(receiver))
+    }
+
+    private func exportPDF(_ record: WaybillRecord) {
         guard let data = WaybillRenderer.renderPDF(record) else {
             alertText = "面单模板渲染失败"
             showAlert = true
             return
         }
-        let name = "面单_\(receiver.product.title)_\(receiver.waybillNo).pdf"
+        let name = "面单_\(record.product.title)_\(record.waybillNo).pdf"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
             try data.write(to: url)
-            activeSheet = .share([url])
+            presentSystemShare([url])
         } catch {
             alertText = "PDF 保存失败：\(error.localizedDescription)"
+            showAlert = true
+        }
+    }
+
+    private func exportImage(_ record: WaybillRecord) {
+        guard let image = WaybillRenderer.renderImage(record),
+              let data = image.pngData() else {
+            alertText = "面单图片渲染失败"
+            showAlert = true
+            return
+        }
+        let name = "面单_\(record.product.title)_\(record.waybillNo).png"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try data.write(to: url)
+            presentSystemShare([url])
+        } catch {
+            alertText = "图片保存失败：\(error.localizedDescription)"
             showAlert = true
         }
     }
@@ -346,7 +383,7 @@ struct WaybillGeneratorView: View {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("单号导出_\(Int(Date().timeIntervalSince1970)).csv")
         do {
             try csv.data(using: .utf8)?.write(to: url)
-            activeSheet = .share([url])
+            presentSystemShare([url])
         } catch {
             alertText = "CSV 保存失败：\(error.localizedDescription)"
             showAlert = true
@@ -494,8 +531,6 @@ struct ReceiverEditorView: View {
 struct WaybillPreviewView: View {
     let record: WaybillRecord
     @Environment(\.presentationMode) private var presentationMode
-    @State private var shareItems: [Any] = []
-    @State private var showShare = false
     @State private var pdfData: Data?
 
     var body: some View {
@@ -522,9 +557,6 @@ struct WaybillPreviewView: View {
                     .disabled(pdfData == nil)
                 }
             }
-            .sheet(isPresented: $showShare) {
-                ShareSheet(items: shareItems)
-            }
             .onAppear {
                 pdfData = WaybillRenderer.renderPDF(record)
             }
@@ -537,8 +569,7 @@ struct WaybillPreviewView: View {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("面单_\(record.product.title)_\(record.waybillNo).pdf")
         try? data.write(to: url)
-        shareItems = [url]
-        showShare = true
+        presentSystemShare([url])
     }
 }
 
