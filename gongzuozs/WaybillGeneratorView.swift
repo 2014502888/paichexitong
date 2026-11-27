@@ -893,16 +893,39 @@ struct ReceiverEditorView: View {
                         }
                     }
                 }
-                Section(header: Text("收件人")) {
-                    HStack(spacing: 6) {
-                        compactField("姓名", text: $draft.name, width: 62)
-                        compactField("手机号", text: $draft.mobile, keyboard: .numberPad)
-                            .frame(maxWidth: .infinity)
-                        compactField("虚拟号转尾数", text: Binding(
-                            get: { draft.phoneExt ?? "" },
-                            set: { draft.phoneExt = $0.isEmpty ? nil : $0 }
-                        ), keyboard: .numberPad, width: 116)
+                Section {
+                    // 上面一行标签、下面一行输入框，两行宽度一一对齐：
+                    // 手机号按 13 位数字的宽度占位，虚拟号转尾数按 6 个中文字宽度占位，
+                    // 这两个贴在最右边（间距 6），剩下的宽度全部给姓名
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text("姓名")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text("手机号")
+                                .frame(width: 110, alignment: .leading)
+                            Text("虚拟号转尾数")
+                                .frame(width: 92, alignment: .leading)
+                        }
+                        .font(.subheadline)
+                        .foregroundColor(.primary)
+
+                        HStack(spacing: 6) {
+                            TextField("姓名", text: $draft.name)
+                                .frame(maxWidth: .infinity)
+                            TextField("手机号", text: $draft.mobile)
+                                .keyboardType(.numberPad)
+                                .frame(width: 110)
+                            TextField("尾数", text: Binding(
+                                get: { draft.phoneExt ?? "" },
+                                set: { draft.phoneExt = $0.isEmpty ? nil : $0 }
+                            ))
+                            .keyboardType(.numberPad)
+                            .frame(width: 92)
+                        }
+                        .font(.subheadline)
+                        .textFieldStyle(.plain)
                     }
+                    .padding(.vertical, 2)
                 }
                 Section {
                     AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
