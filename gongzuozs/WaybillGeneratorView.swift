@@ -91,13 +91,16 @@ struct WaybillGeneratorView: View {
         Array(store.receivers.filter { $0.waybillNo.isEmpty }.reversed())
     }
 
-    /// 是否可以进批量勾选：信息不全或电商标快（暂不支持取号）的都置灰
+    /// 是否可以生成：信息不全或电商标快（暂不支持取号）都不行
     private func canBatchTake(_ receiver: ReceiverEntry) -> Bool {
         receiver.isReadyToTake && receiver.product.autoTakeEnabled
     }
 
-    private var pendingSelectableCount: Int {
-        pendingReceivers.filter { canBatchTake($0) }.count
+    /// 勾选里的每一条都能生成时，底部「生成选中」才可点；
+    /// 只要混进一条信息不全的，生成就置灰（但删除照样能用）
+    private var selectedPendingAllTakeable: Bool {
+        let targets = pendingReceivers.filter { selectedPending.contains($0.id) }
+        return !targets.isEmpty && targets.allSatisfy { canBatchTake($0) }
     }
 
     /// 最新的排前面
@@ -215,7 +218,7 @@ struct WaybillGeneratorView: View {
                 Spacer()
                 if pendingSelecting {
                     Button("全选") {
-                        selectedPending = Set(pendingReceivers.filter { canBatchTake($0) }.map { $0.id })
+                        selectedPending = Set(pendingReceivers.map { $0.id })
                     }
                     .font(.caption)
                     .disabled(batchRunning)
@@ -237,7 +240,8 @@ struct WaybillGeneratorView: View {
                         selectedPending = []
                     }
                     .font(.caption)
-                    .disabled(pendingSelectableCount == 0 || generatedSelecting)
+                    // 入口只看有没有数据，不按「能不能生成」拦，否则信息不全时够不着批量删除
+                    .disabled(pendingReceivers.isEmpty || generatedSelecting)
                 }
             }
         }
@@ -271,10 +275,9 @@ struct WaybillGeneratorView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if pendingSelecting {
-                    // 信息不全 / 电商标快不能进批量，勾选框置灰不可点
-                    Image(systemName: canBatchTake(receiver)
-                          ? (selectedPending.contains(receiver.id) ? "checkmark.circle.fill" : "circle")
-                          : "xmark.circle")
+                    // 所有行都能勾（批量删除要能选到全部），信息不全的勾选框画灰，
+                    // 提示「这条勾上也生成不了」
+                    Image(systemName: selectedPending.contains(receiver.id) ? "checkmark.circle.fill" : "circle")
                         .foregroundColor(canBatchTake(receiver) ? .blue : Color.secondary)
                 }
                 Text(receiver.name.isEmpty ? "未命名" : receiver.name)
@@ -354,7 +357,7 @@ struct WaybillGeneratorView: View {
     }
 
     private func togglePending(_ receiver: ReceiverEntry) {
-        guard pendingSelecting, !batchRunning, canBatchTake(receiver) else { return }
+        guard pendingSelecting, !batchRunning else { return }
         if selectedPending.contains(receiver.id) {
             selectedPending.remove(receiver.id)
         } else {
@@ -545,7 +548,7 @@ struct WaybillGeneratorView: View {
     }
 
     private var generateEnabled: Bool {
-        !selectedPending.isEmpty && !batchRunning
+        selectedPendingAllTakeable && !batchRunning
     }
 
     private var pendingBar: some View {
