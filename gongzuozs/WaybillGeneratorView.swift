@@ -51,6 +51,8 @@ struct WaybillGeneratorView: View {
 
     // 已生成区默认只显示 3 条
     @State private var showAllGenerated = false
+    // 待生成区默认只显示 5 条
+    @State private var showAllPending = false
 
     private enum GeneratorSheet: Identifiable {
         case receiver(ReceiverEntry)
@@ -86,6 +88,12 @@ struct WaybillGeneratorView: View {
         return Array(generatedReceivers.prefix(3))
     }
 
+    /// 待生成默认只显示 5 条，批量生成/勾选时全展开
+    private var visiblePending: [ReceiverEntry] {
+        if pendingSelecting || showAllPending { return pendingReceivers }
+        return Array(pendingReceivers.prefix(5))
+    }
+
     var body: some View {
         NavigationView {
             List {
@@ -103,7 +111,7 @@ struct WaybillGeneratorView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 16) {
                         Button {
-                            exportCSV()
+                            exportXLSX()
                         } label: {
                             Image(systemName: "square.and.arrow.up")
                         }
@@ -172,13 +180,19 @@ struct WaybillGeneratorView: View {
                     .font(.subheadline)
                     .foregroundColor(.primary)
             }
-            ForEach(pendingReceivers) { receiver in
+            ForEach(visiblePending) { receiver in
                 pendingRow(receiver)
             }
             .onDelete { offsets in
-                let items = pendingReceivers
+                let items = visiblePending
                 let ids = offsets.map { items[$0].id }
                 store.receivers.removeAll { ids.contains($0.id) }
+            }
+            if !pendingSelecting && !showAllPending && pendingReceivers.count > 5 {
+                Button("展开全部（共 \(pendingReceivers.count) 条）") {
+                    showAllPending = true
+                }
+                .font(.caption)
             }
         } header: {
             HStack(spacing: 12) {
@@ -820,34 +834,30 @@ struct WaybillGeneratorView: View {
         return zipURL
     }
 
-    // MARK: CSV
+    // MARK: XLSX 导出
 
-    private func exportCSV() {
+    private func exportXLSX() {
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd HH:mm:ss"
 
-        var lines: [String] = []
-        lines.append("单号,面单类型,收件人,收件手机,虚拟号尾数,收件省,收件市,收件区,收件地址,商品,寄件人,寄件手机,寄件地址,大头笔,目的地,取号时间")
+        var rows: [[String]] = []
         for r in store.receivers where !r.waybillNo.isEmpty {
-            let fields: [String] = [
+            rows.append([
                 r.waybillNo, r.product.title, r.name, r.mobile, r.phoneExt ?? "", r.prov, r.city, r.county,
                 r.address, r.skuName, store.sender.name, store.sender.mobile,
                 store.sender.fullAddress, r.routeCode, r.markDest, df.string(from: Date())
-            ]
-            let escaped = fields.map { f -> String in
-                let v = f.replacingOccurrences(of: "\"", with: "\"\"")
-                return "\"\(v)\""
-            }
-            lines.append(escaped.joined(separator: ","))
+            ])
         }
-        let csv = lines.joined(separator: "\r\n")
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("单号导出_\(Int(Date().timeIntervalSince1970)).csv")
+
+        let data = WaybillXLSXExporter.export(rows: rows)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(WaybillXLSXExporter.defaultFileName() + ".xlsx")
         do {
-            try csv.data(using: .utf8)?.write(to: url)
+            try data.write(to: url)
             presentSystemShare([url])
         } catch {
-            alertText = "CSV 保存失败：\(error.localizedDescription)"
+            alertText = "XLSX 保存失败：\(error.localizedDescription)"
             showAlert = true
         }
     }
@@ -1316,10 +1326,17 @@ struct WaybillSettingsView: View {
                 } footer: {
                     if isEditing {
                         Text("清空只清姓名、手机、省市区和详细地址，不影响下面的邮政接口。开启「寄件人信息加密」后，打出来的面单上寄件人姓名只留姓、手机只留后四位、详细地址只留前六个字，App 里显示和取号接口仍是完整信息。")
+                            .font(.footnote)
                             .foregroundColor(.primary)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color(UIColor.tertiarySystemBackground))
+                            )
                     }
                 }
-                .listRowBackground(Color(UIColor.secondarySystemBackground))
+                .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
                 Section {
                     if isEditing {
@@ -1352,10 +1369,17 @@ struct WaybillSettingsView: View {
                 } footer: {
                     if isEditing {
                         Text("只影响取号用的网点参数，点「还原默认参数」恢复内置正式网点。")
+                            .font(.footnote)
                             .foregroundColor(.primary)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color(UIColor.tertiarySystemBackground))
+                            )
                     }
                 }
-                .listRowBackground(Color(UIColor.secondarySystemBackground))
+                .listRowBackground(Color(UIColor.tertiarySystemBackground))
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)

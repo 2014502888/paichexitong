@@ -104,8 +104,10 @@ struct AreaPickerRow: View {
             .padding(.vertical, 7)
             .frame(width: baseWidth)
             .frame(minHeight: 36)
-            .background(Color(UIColor.secondarySystemBackground))
-            .cornerRadius(6)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(Color.primary.opacity(0.35), lineWidth: 1)
+            )
     }
 
     /// 下拉显示的标签：单行 + 自适应宽度，长地名（如新疆维吾尔自治区）自动缩字号到 0.65 倍，
@@ -126,8 +128,10 @@ struct AreaPickerRow: View {
         .padding(.vertical, 4)
         .frame(width: width, alignment: .leading)
         .frame(minHeight: 36, alignment: .leading)
-        .background(Color(UIColor.secondarySystemBackground))
-        .cornerRadius(6)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(Color.primary.opacity(0.35), lineWidth: 1)
+        )
     }
 
     /// 手动输入切回下拉前检查：标准全名才允许，匹配不到就留在手动模式
