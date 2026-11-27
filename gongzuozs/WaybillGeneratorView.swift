@@ -228,7 +228,7 @@ struct WaybillGeneratorView: View {
                         }
                         .font(.caption)
                     }
-                    Button("批量生成") {
+                    Button("批量") {
                         pendingSelecting = true
                         selectedPending = []
                     }
