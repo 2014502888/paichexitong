@@ -49,6 +49,14 @@ struct WaybillGeneratorView: View {
     @State private var batchTotal = 0
     @State private var batchDone = 0
 
+    // 批量打印进度；电脑端打印助手地址（IP:端口）
+    @AppStorage("waybill.printerHost") private var printerHost = "192.168.4.101:8787"
+    @State private var printing = false
+    @State private var printTotal = 0
+    @State private var printDone = 0
+    @State private var printQueue: [ReceiverEntry] = []
+    @State private var printFailed = 0
+
     // 已生成区默认只显示 3 条
     @State private var showAllGenerated = false
     // 待生成区默认只显示 3 条
@@ -576,24 +584,104 @@ struct WaybillGeneratorView: View {
     }
 
     private var generatedBar: some View {
-        HStack(spacing: 8) {
-            bottomAction("复制单号（\(selectedGenerated.count)）",
-                         enabled: !selectedGenerated.isEmpty) {
-                copySelectedWaybills()
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                bottomAction("复制单号（\(selectedGenerated.count)）",
+                             enabled: !selectedGenerated.isEmpty) {
+                    copySelectedWaybills()
+                }
+                bottomAction("导出图片（\(selectedGenerated.count)）",
+                             enabled: !selectedGenerated.isEmpty) {
+                    exportSelectedImages()
+                }
+                bottomAction("导出 PDF（\(selectedGenerated.count)）",
+                             enabled: !selectedGenerated.isEmpty) {
+                    exportSelectedPDF()
+                }
+                bottomAction("删除选中（\(selectedGenerated.count)）",
+                             enabled: !selectedGenerated.isEmpty, danger: true) {
+                    askDelete(.generated, Array(selectedGenerated))
+                }
             }
-            bottomAction("导出图片（\(selectedGenerated.count)）",
-                         enabled: !selectedGenerated.isEmpty) {
-                exportSelectedImages()
+            // 打印：绿底白字，选一条打一条，选多条连打
+            Button {
+                printSelected()
+            } label: {
+                Text(printing ? "正在打印 \(printDone)/\(printTotal)" : "打印选中（\(selectedGenerated.count)）")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
             }
-            bottomAction("导出 PDF（\(selectedGenerated.count)）",
-                         enabled: !selectedGenerated.isEmpty) {
-                exportSelectedPDF()
-            }
-            bottomAction("删除选中（\(selectedGenerated.count)）",
-                         enabled: !selectedGenerated.isEmpty, danger: true) {
-                askDelete(.generated, Array(selectedGenerated))
-            }
+            .buttonStyle(.plain)
+            .background(printEnabled ? Color(red: 0.10, green: 0.62, blue: 0.30) : Color(UIColor.tertiarySystemFill))
+            .foregroundColor(printEnabled ? .white : .secondary)
+            .cornerRadius(8)
+            .disabled(!printEnabled)
         }
+    }
+
+    private var printEnabled: Bool {
+        !selectedGenerated.isEmpty && !printing && !batchRunning
+    }
+
+    // MARK: 打印
+
+    /// 逐条渲染成 PNG，POST 给电脑端的打印助手；一条一条来，打一张取一张
+    private func printSelected() {
+        guard printEnabled else { return }
+        let targets = generatedReceivers.filter { selectedGenerated.contains($0.id) }
+        guard !targets.isEmpty else { return }
+        printQueue = targets
+        printTotal = targets.count
+        printDone = 0
+        printFailed = 0
+        printing = true
+        printNext()
+    }
+
+    private func printNext() {
+        guard !printQueue.isEmpty else {
+            printing = false
+            let total = printTotal
+            let failed = printFailed
+            if failed > 0 {
+                showToast("打印完成 \(total - failed)/\(total)，\(failed) 张没发出去")
+            } else {
+                showToast("已发送 \(total) 张到打印机")
+            }
+            return
+        }
+
+        let receiver = printQueue.removeFirst()
+        let record = makeRecord(receiver)
+
+        guard let image = WaybillRenderer.renderImage(record),
+              let png = image.pngData(),
+              let url = URL(string: "http://\(printerHost.trimmingCharacters(in: .whitespaces))/print") else {
+            printDone += 1
+            printFailed += 1
+            printNext()
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("image/png", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 25
+        request.httpBody = png
+
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            DispatchQueue.main.async {
+                printDone += 1
+                if error != nil || (response as? HTTPURLResponse)?.statusCode != 200 {
+                    printFailed += 1
+                }
+                printNext()
+            }
+        }.resume()
     }
 
     /// 底部条按钮：危险操作用红底
@@ -1078,13 +1166,13 @@ struct ReceiverEditorView: View {
 
     var body: some View {
         NavigationView {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
+            ScrollView {
+                VStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 8) {
                         ZStack(alignment: .topLeading) {
                             TextEditor(text: $pasteText)
                                 .font(.subheadline)
-                                .frame(height: 110)
+                                .frame(height: 96)
                                 .id(editorKey)
                             if pasteText.isEmpty {
                                 Text("粘贴姓名[尾数]、手机号、省市区地址，自动拆到下面")
@@ -1139,8 +1227,6 @@ struct ReceiverEditorView: View {
                             .padding(.horizontal, 34)
                     }
                     .padding(.vertical, 2)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 2, trailing: 8))
 
                     // 面单类型
                     boxed {
@@ -1225,23 +1311,20 @@ struct ReceiverEditorView: View {
                         }
                     }
 
-                    // 生成必填说明：铺满整行，浅色浅灰底、深色深灰底
+                    // 生成必填说明：只描边不填色，跟上面几个块同一套语言
                     Text("收件人姓名，手机，省市区，地址不能为空，否则无法生成单号！填写单号后不再重新获取新单号。")
                         .font(.footnote)
                         .foregroundColor(.primary)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
+                        .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color(UIColor { trait in
-                                    trait.userInterfaceStyle == .dark
-                                        ? UIColor.tertiarySystemBackground
-                                        : UIColor.secondarySystemBackground
-                                }))
+                                .stroke(Color.primary, lineWidth: 1)
                         )
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
                 }
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
+                .padding(.bottom, 24)
             }
             .navigationTitle("收件人")
             .navigationBarTitleDisplayMode(.inline)
@@ -1273,14 +1356,12 @@ struct ReceiverEditorView: View {
     /// 块级描边方框：整块四周包一圈，浅色/深色都跟主色走
     private func boxed<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
-            .padding(8)
+            .padding(6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(Color.primary, lineWidth: 1)
             )
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
     }
 
     /// 带圆角描边的输入框：描边跟主色走，浅色深色都清楚
@@ -1491,11 +1572,14 @@ struct WaybillSettingsView: View {
     @State private var maskEditorCommitted = false
     /// 寄件人信息加密开关：只影响面单上打印出来的内容，默认关闭
     @AppStorage(WaybillPrivacy.senderEncryptKey) private var encryptSender = false
+    /// 电脑端打印助手地址
+    @AppStorage("waybill.printerHost") private var printerHost = "192.168.4.101:8787"
 
     private enum SettingsAlert: String, Identifiable {
         case clearSender
         case restorePostal
         case restoreAmp
+        case exportMissing
 
         var id: String { rawValue }
     }
@@ -1616,6 +1700,41 @@ struct WaybillSettingsView: View {
                     Text("快递包裹/标准快递接口").foregroundColor(.primary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+                Section {
+                    if isEditing {
+                        editRow("电脑地址", "192.168.4.101:8787", text: $printerHost)
+                    } else {
+                        infoRow("电脑地址", printerHost)
+                    }
+                } header: {
+                    Text("打印助手（电脑端）").foregroundColor(.primary)
+                } footer: {
+                    Text("电脑上要开着打印助手，手机和电脑在同一个 WiFi 下。地址格式：IP:端口，例如 192.168.4.101:8787")
+                        .foregroundColor(.secondary)
+                }
+                .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+                Section {
+                    Button {
+                        exportPrintHelper()
+                    } label: {
+                        HStack {
+                            Text("导出 Windows 打印助手")
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text("exe")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("打印助手程序").foregroundColor(.primary)
+                } footer: {
+                    Text("发到 Windows 电脑上双击运行，窗口里会直接显示这台电脑的地址。Win10/11 自带运行环境，不用另装。")
+                        .foregroundColor(.secondary)
+                }
+                .listRowBackground(Color(UIColor.tertiarySystemBackground))
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
@@ -1673,6 +1792,11 @@ struct WaybillSettingsView: View {
                             commit()
                         },
                         secondaryButton: .cancel(Text("取消")))
+                case .exportMissing:
+                    return Alert(
+                        title: Text("没找到打印助手程序"),
+                        message: Text("App 包里缺少 PrintHelper.exe，请重新安装，或直接从电脑的 C:\\WorkHelperPrint 拷一个。"),
+                        dismissButton: .default(Text("知道了")))
                 }
             }
             .onDisappear {
@@ -1688,6 +1812,24 @@ struct WaybillSettingsView: View {
             SenderMaskEditorView(sender: draft) {
                 maskEditorCommitted = true
             }
+        }
+    }
+
+    /// 把打包进 App 的 Windows 打印助手导出来分享
+    private func exportPrintHelper() {
+        guard let src = Bundle.main.url(forResource: "PrintHelper", withExtension: "exe") else {
+            activeAlert = .exportMissing
+            return
+        }
+        let dst = FileManager.default.temporaryDirectory.appendingPathComponent("打印助手.exe")
+        do {
+            if FileManager.default.fileExists(atPath: dst.path) {
+                try FileManager.default.removeItem(at: dst)
+            }
+            try FileManager.default.copyItem(at: src, to: dst)
+            presentSystemShare([dst])
+        } catch {
+            activeAlert = .exportMissing
         }
     }
 
