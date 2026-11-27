@@ -93,14 +93,14 @@ struct AreaPickerRow: View {
     }
 
     /// 手动输入框：与下拉框完全同宽（省 104 / 市 112 / 区 82），
-    /// 空着、有内容、切换前后都不变宽度，避免一切缩放跳动
+    /// 空着、有内容、切换前后都不变宽度；字号 10 保证 8~9 字的长地名也能完整显示
     private func manualField(_ placeholder: String, text: Binding<String>, baseWidth: CGFloat) -> some View {
         TextField(placeholder, text: text)
-            .font(.system(size: 11))
+            .font(.system(size: 10))
             .foregroundColor(.primary)
             .multilineTextAlignment(.leading)
             .lineLimit(1)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 4)
             .padding(.vertical, 7)
             .frame(width: baseWidth)
             .frame(minHeight: 36)

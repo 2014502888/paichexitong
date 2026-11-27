@@ -1281,7 +1281,6 @@ struct WaybillSettingsView: View {
                         editRow("手机号", "请输入手机号", text: $draft.mobile, keyboard: .numberPad)
                         AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
                         editRow("详细地址", "请输入详细地址", text: $draft.address)
-                        Divider()
                     } else {
                         infoRow("姓名", draft.name)
                         infoRow("手机号", draft.mobile)
@@ -1311,7 +1310,6 @@ struct WaybillSettingsView: View {
                                 .contentShape(Rectangle())
                                 .onTapGesture { activeAlert = .clearSender }
                         }
-                        Divider()
                     }
                 } header: {
                     Text("寄件人").foregroundColor(.primary)
@@ -1321,6 +1319,7 @@ struct WaybillSettingsView: View {
                             .foregroundColor(.primary)
                     }
                 }
+                .listRowBackground(Color(UIColor.secondarySystemBackground))
 
                 Section {
                     if isEditing {
@@ -1333,9 +1332,8 @@ struct WaybillSettingsView: View {
                         infoRow("接口地址", draft.endpoint)
                     }
                     if isEditing {
-                        Button {
-                            activeAlert = .restorePostal
-                        } label: {
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
                             Text("还原默认参数")
                                 .font(.subheadline)
                                 .foregroundColor(.red)
@@ -1345,6 +1343,8 @@ struct WaybillSettingsView: View {
                                     RoundedRectangle(cornerRadius: 7)
                                         .stroke(Color.red, lineWidth: 1)
                                 )
+                                .contentShape(Rectangle())
+                                .onTapGesture { activeAlert = .restorePostal }
                         }
                     }
                 } header: {
@@ -1355,6 +1355,7 @@ struct WaybillSettingsView: View {
                             .foregroundColor(.primary)
                     }
                 }
+                .listRowBackground(Color(UIColor.secondarySystemBackground))
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
