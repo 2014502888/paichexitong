@@ -72,12 +72,12 @@ struct DanhaoBarcodeView: View {
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                HStack(spacing: 16) {
+                HStack(spacing: 6) {
                     Button {
                         activeSheet = .generator
                     } label: {
                         Text("生成")
-                            .font(.body)
+                            .font(.subheadline)
                             .foregroundColor(.blue)
                     }
 
@@ -85,7 +85,7 @@ struct DanhaoBarcodeView: View {
                         activeSheet = .history
                     } label: {
                         Text("历史")
-                            .font(.body)
+                            .font(.subheadline)
                             .foregroundColor(.blue)
                     }
 
@@ -93,9 +93,9 @@ struct DanhaoBarcodeView: View {
                         showExportDialog = true
                     } label: {
                         Image(systemName: "square.and.arrow.up")
-                            .font(.body)
+                            .font(.subheadline)
                             .foregroundColor(codes.isEmpty ? Color.gray : Color.blue)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 24, height: 28)
                             .contentShape(Rectangle())
                     }
                     .disabled(codes.isEmpty)

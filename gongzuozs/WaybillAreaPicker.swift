@@ -15,7 +15,7 @@ struct AreaPickerRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("省 / 市 / 区").font(.caption).foregroundColor(.secondary)
+                Text("省 / 市 / 区").font(.caption).foregroundColor(.primary)
                 Spacer()
                 Button(manual ? "下拉选择" : "手动输入") {
                     if manual {

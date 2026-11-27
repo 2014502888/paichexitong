@@ -926,7 +926,7 @@ struct ReceiverEditorView: View {
                             Text("姓名")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Text("手机号")
-                                .frame(width: 110, alignment: .leading)
+                                .frame(width: 130, alignment: .leading)
                             Text("虚拟号转尾数")
                                 .frame(width: 92, alignment: .leading)
                         }
@@ -937,7 +937,7 @@ struct ReceiverEditorView: View {
                             borderedField("姓名", text: $draft.name)
                                 .frame(maxWidth: .infinity)
                             borderedField("手机号", text: $draft.mobile, keyboard: .numberPad)
-                                .frame(width: 110)
+                                .frame(width: 130)
                             borderedField("尾数", text: Binding(
                                 get: { draft.phoneExt ?? "" },
                                 set: { draft.phoneExt = $0.isEmpty ? nil : $0 }

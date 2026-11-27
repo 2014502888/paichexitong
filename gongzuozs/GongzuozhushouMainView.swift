@@ -60,9 +60,11 @@ struct GongzuozhushouMainView: View {
             FullScreenBack.install()
             DanhaoImageCache.shared.cleanExpiredIfNeeded()
             UIScrollView.appearance().backgroundColor = .clear
-            applyNavBarAppearance()
+            let navBar = UINavigationBar.appearance()
+            navBar.setBackgroundImage(UIImage(), for: .default)
+            navBar.shadowImage = UIImage()
+            navBar.isTranslucent = true
         }
-        .onChange(of: colorScheme) { _ in applyNavBarAppearance() }
         .onReceive(NotificationCenter.default.publisher(for: .paicarBackToRoot)) { _ in
             showPaicar = false
             // 派车返回主页面：pop 回根视图后主页面重新 onAppear，FireworksView 自动播放烟花
@@ -95,19 +97,6 @@ struct GongzuozhushouMainView: View {
                 PaicarApi.moduleActive = false
             }
         }
-    }
-
-    /// 导航栏改成不透明背景（颜色跟随页面黑白），避免 push 转场时导航栏区域空白、
-    /// 内容首帧看起来像从右侧滑入的错觉
-    private func applyNavBarAppearance() {
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = isDark ? .black : .white
-        appearance.shadowColor = .clear
-        let navBar = UINavigationBar.appearance()
-        navBar.standardAppearance = appearance
-        navBar.scrollEdgeAppearance = appearance
-        navBar.compactAppearance = appearance
     }
 
     // 胶囊配色：蓝-绿-黄-紫-深青（前五色与安卓 Flutter 首页一致）
