@@ -120,6 +120,14 @@ struct ReceiverEntry: Codable, Identifiable, Equatable {
     var isValid: Bool {
         !name.isEmpty && !mobile.isEmpty && !prov.isEmpty && !city.isEmpty && !address.isEmpty
     }
+
+    /// 取号必填：姓名、手机、省市区（三项都要）、详细地址
+    var isReadyToTake: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !mobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !prov.isEmpty && !city.isEmpty && !county.isEmpty
+            && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 struct WaybillRecord: Codable, Identifiable, Equatable {

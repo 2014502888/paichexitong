@@ -247,27 +247,13 @@ struct WaybillGeneratorView: View {
                 Text(receiver.name.isEmpty ? "未命名" : receiver.name)
                     .font(.caption)
                     .foregroundColor(.primary)
-                Text(receiver.product.title)
-                    .font(.caption2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.blue.opacity(0.12))
-                    .foregroundColor(.blue)
-                    .cornerRadius(4)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 6)
                 if !pendingSelecting {
-                    Button {
-                        activeSheet = .receiver(receiver)
-                    } label: {
-                        Text("编辑")
-                            .font(.footnote)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.blue.opacity(0.12))
-                            .foregroundColor(.blue)
-                            .cornerRadius(6)
-                    }
-                    .buttonStyle(.plain)
+                    // 面单类型 + 生成 + 编辑，同一排同样大小，生成在编辑左边
+                    productTag(receiver.product)
+                    generateButton(receiver)
+                    editButton(receiver)
                 }
             }
             if !receiver.mobile.isEmpty {
@@ -279,29 +265,59 @@ struct WaybillGeneratorView: View {
                     .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !pendingSelecting {
-                Button {
-                    takeWaybill(receiver)
-                } label: {
-                    HStack(spacing: 6) {
-                        if loadingId == receiver.id {
-                            ProgressView().scaleEffect(0.8)
-                        }
-                        Text(loadingId == receiver.id ? "生成中…" : "生成")
-                            .font(.subheadline)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 7)
-                    .background(Color.blue.opacity(receiver.product.autoTakeEnabled ? 0.12 : 0.06))
-                    .foregroundColor(receiver.product.autoTakeEnabled ? .blue : .gray)
-                    .cornerRadius(8)
-                }
-                .buttonStyle(.plain)
-                .disabled(loadingId != nil || batchRunning)
-                .padding(.top, 2)
-            }
         }
         .padding(.vertical, 4)
+    }
+
+    /// 面单类型标识，与按钮同尺寸
+    private func productTag(_ product: WaybillProduct) -> some View {
+        Text(product.title)
+            .font(.footnote)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.blue.opacity(0.12))
+            .foregroundColor(.blue)
+            .cornerRadius(6)
+    }
+
+    /// 生成：信息不全（姓名/手机/省市区/详细地址）时灰色且点不动
+    private func generateButton(_ receiver: ReceiverEntry) -> some View {
+        let ready = receiver.isReadyToTake && receiver.product.autoTakeEnabled
+        let busy = loadingId == receiver.id
+        let tint: Color = ready ? .blue : .gray
+        return Button {
+            takeWaybill(receiver)
+        } label: {
+            HStack(spacing: 4) {
+                if busy {
+                    ProgressView().scaleEffect(0.55)
+                }
+                Text(busy ? "生成中…" : "生成")
+                    .font(.footnote)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.12))
+            .foregroundColor(tint)
+            .cornerRadius(6)
+        }
+        .buttonStyle(.plain)
+        .disabled(!ready || busy || loadingId != nil || batchRunning)
+    }
+
+    private func editButton(_ receiver: ReceiverEntry) -> some View {
+        Button {
+            activeSheet = .receiver(receiver)
+        } label: {
+            Text("编辑")
+                .font(.footnote)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.blue.opacity(0.12))
+                .foregroundColor(.blue)
+                .cornerRadius(6)
+        }
+        .buttonStyle(.plain)
     }
 
     private func togglePending(_ receiver: ReceiverEntry) {
@@ -385,15 +401,11 @@ struct WaybillGeneratorView: View {
                 Text(receiver.name.isEmpty ? "未命名" : receiver.name)
                     .font(.caption)
                     .foregroundColor(.primary)
-                Text(receiver.product.title)
-                    .font(.caption2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.blue.opacity(0.12))
-                    .foregroundColor(.blue)
-                    .cornerRadius(4)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 6)
                 if !generatedSelecting {
+                    // 面单类型 + 预览 + 导出，同一排，类型在预览左边
+                    productTag(receiver.product)
                     Button {
                         openPreview(receiver)
                     } label: {
@@ -1025,6 +1037,23 @@ struct ReceiverEditorView: View {
                             borderedField("商品名称 / 规格", text: $draft.skuName)
                         }
                     }
+
+                    // 生成必填说明：铺满整行，浅色浅灰底、深色深灰底
+                    Text("收件人姓名，手机，省市区，地址不能为空，否则无法生成单号！")
+                        .font(.footnote)
+                        .foregroundColor(.primary)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color(UIColor { trait in
+                                    trait.userInterfaceStyle == .dark
+                                        ? UIColor.tertiarySystemBackground
+                                        : UIColor.secondarySystemBackground
+                                }))
+                        )
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
                 }
             }
             .navigationTitle("收件人")
