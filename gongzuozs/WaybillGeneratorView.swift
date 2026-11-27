@@ -897,78 +897,81 @@ struct ReceiverEditorView: View {
                             .padding(.horizontal, 34)
                     }
                     .padding(.vertical, 2)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 2, trailing: 8))
 
-                    Divider()
-
-                    Menu {
-                        ForEach(WaybillProduct.allCases) { p in
-                            Button(p.detail) { draft.product = p }
+                    // 面单类型
+                    boxed {
+                        Menu {
+                            ForEach(WaybillProduct.allCases) { p in
+                                Button(p.detail) { draft.product = p }
+                            }
+                        } label: {
+                            HStack {
+                                Text("面单类型")
+                                Spacer()
+                                Text(draft.product.detail)
+                                    .font(.subheadline)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption2)
+                            }
+                            .foregroundColor(.primary)
+                            .contentShape(Rectangle())
                         }
-                    } label: {
-                        HStack {
-                            Text("面单类型")
-                            Spacer()
-                            Text(draft.product.detail)
+                    }
+
+                    // 姓名 / 手机号 / 虚拟号转尾数
+                    boxed {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text("姓名")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text("手机号")
+                                    .frame(width: 130, alignment: .leading)
+                                Text("虚拟号转尾数")
+                                    .frame(width: 92, alignment: .leading)
+                            }
+                            .font(.subheadline)
+                            .foregroundColor(.primary)
+
+                            HStack(spacing: 6) {
+                                borderedField("姓名", text: $draft.name)
+                                    .frame(maxWidth: .infinity)
+                                borderedField("手机号", text: $draft.mobile, keyboard: .numberPad)
+                                    .frame(width: 130)
+                                borderedField("尾数", text: Binding(
+                                    get: { draft.phoneExt ?? "" },
+                                    set: { draft.phoneExt = $0.isEmpty ? nil : $0 }
+                                ), keyboard: .numberPad)
+                                .frame(width: 92)
+                            }
+                        }
+                    }
+
+                    // 省 / 市 / 区
+                    boxed {
+                        AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
+                    }
+
+                    // 详细地址
+                    boxed {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("详细地址")
                                 .font(.subheadline)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption2)
-                        }
-                        .foregroundColor(.primary)
-                        .contentShape(Rectangle())
-                    }
-                    .padding(.vertical, 6)
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text("姓名")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Text("手机号")
-                                .frame(width: 130, alignment: .leading)
-                            Text("虚拟号转尾数")
-                                .frame(width: 92, alignment: .leading)
-                        }
-                        .font(.subheadline)
-                        .foregroundColor(.primary)
-
-                        HStack(spacing: 6) {
-                            borderedField("姓名", text: $draft.name)
-                                .frame(maxWidth: .infinity)
-                            borderedField("手机号", text: $draft.mobile, keyboard: .numberPad)
-                                .frame(width: 130)
-                            borderedField("尾数", text: Binding(
-                                get: { draft.phoneExt ?? "" },
-                                set: { draft.phoneExt = $0.isEmpty ? nil : $0 }
-                            ), keyboard: .numberPad)
-                            .frame(width: 92)
+                                .foregroundColor(.primary)
+                            borderedField("详细地址", text: $draft.address)
                         }
                     }
-                    .padding(.vertical, 4)
 
-                    Divider()
-
-                    AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("详细地址")
-                            .font(.subheadline)
-                            .foregroundColor(.primary)
-                        borderedField("详细地址", text: $draft.address)
+                    // 内件
+                    boxed {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("内件")
+                                .font(.subheadline)
+                                .foregroundColor(.primary)
+                            borderedField("商品名称 / 规格", text: $draft.skuName)
+                        }
                     }
-                    .padding(.vertical, 4)
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("内件")
-                            .font(.subheadline)
-                            .foregroundColor(.primary)
-                        borderedField("商品名称 / 规格", text: $draft.skuName)
-                    }
-                    .padding(.vertical, 4)
                 }
             }
             .navigationTitle("收件人")
@@ -987,6 +990,19 @@ struct ReceiverEditorView: View {
             .onChange(of: pasteText) { _ in applyRecognized() }
         }
         .navigationViewStyle(.stack)
+    }
+
+    /// 块级描边方框：整块四周包一圈，浅色/深色都跟主色走
+    private func boxed<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.primary.opacity(0.45), lineWidth: 1)
+            )
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
     }
 
     /// 带圆角描边的输入框：描边跟主色走，浅色深色都清楚
@@ -1204,6 +1220,8 @@ struct WaybillSettingsView: View {
     @State private var draft: SenderProfile
     @State private var isEditing = false
     @State private var activeAlert: SettingsAlert?
+    /// 寄件人信息加密开关：只影响面单上打印出来的内容，默认关闭
+    @AppStorage(WaybillPrivacy.senderEncryptKey) private var encryptSender = false
 
     private enum SettingsAlert: String, Identifiable {
         case clearSender
@@ -1236,17 +1254,24 @@ struct WaybillSettingsView: View {
                         infoRow("详细地址", draft.address)
                     }
                     if isEditing {
-                        Button(role: .destructive) {
-                            activeAlert = .clearSender
-                        } label: {
+                        HStack(spacing: 10) {
+                            Toggle("寄件人信息加密", isOn: $encryptSender)
+                                .font(.subheadline)
+                                .foregroundColor(.primary)
+                            Spacer(minLength: 6)
                             Text("清空全部参数")
+                                .font(.subheadline)
+                                .foregroundColor(.red)
+                                .contentShape(Rectangle())
+                                .onTapGesture { activeAlert = .clearSender }
                         }
+                        .listRowSeparator(.hidden)
                     }
                 } header: {
                     Text("寄件人").foregroundColor(.primary)
                 } footer: {
                     if isEditing {
-                        Text("清空只清姓名、手机、省市区和详细地址，不影响下面的邮政接口。")
+                        Text("清空只清姓名、手机、省市区和详细地址，不影响下面的邮政接口。开启「寄件人信息加密」后，打出来的面单上寄件人姓名只留姓、手机只留后四位、详细地址只留前六个字，App 里显示和取号接口仍是完整信息。")
                             .foregroundColor(.primary)
                     }
                 }

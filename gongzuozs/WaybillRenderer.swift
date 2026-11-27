@@ -1,5 +1,50 @@
 import UIKit
 import CoreImage
+import Foundation
+
+// MARK: - 寄件人信息脱敏（只作用于面单渲染/打印，App 内与取号接口仍是完整数据）
+
+enum WaybillPrivacy {
+    /// 开关存 UserDefaults，默认关闭
+    static let senderEncryptKey = "waybill.senderEncrypt"
+
+    static var senderEncryptEnabled: Bool {
+        UserDefaults.standard.bool(forKey: senderEncryptKey)
+    }
+
+    /// 姓名只留姓，其余打 *：李秀美 -> 李**
+    static func maskName(_ name: String) -> String {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return "" }
+        if t.count == 1 { return t + "*" }
+        return String(t.prefix(1)) + String(repeating: "*", count: t.count - 1)
+    }
+
+    /// 手机号只留后四位：13812345678 -> ****5678
+    static func maskMobile(_ mobile: String) -> String {
+        let t = mobile.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return "" }
+        if t.count <= 4 { return String(repeating: "*", count: max(1, t.count)) }
+        return "****" + String(t.suffix(4))
+    }
+
+    /// 地址保留省市区，详细地址只留前 6 个字：xx街道XX路88号 -> xx街道XX****
+    static func maskedSenderAddress(_ s: SenderProfile) -> String {
+        let region = [s.prov, s.city, s.county].filter { !$0.isEmpty }.joined(separator: " ")
+        let detail = s.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let masked: String
+        if detail.isEmpty {
+            masked = ""
+        } else if detail.count > 6 {
+            masked = String(detail.prefix(6)) + "****"
+        } else {
+            masked = String(detail.prefix(1)) + "****"
+        }
+        if region.isEmpty { return masked }
+        if masked.isEmpty { return region }
+        return region + " " + masked
+    }
+}
 
 // MARK: - 面单模板渲染（模板来自原 Windows 软件 report/*.fr3 解析出的 JSON，300dpi 坐标系）
 
@@ -80,14 +125,20 @@ enum WaybillRenderer {
         tf.locale = Locale(identifier: "en_US_POSIX")
         tf.dateFormat = "HH:mm:ss"
 
+        // 寄件人信息加密：只影响面单上打印出来的内容
+        let encrypt = WaybillPrivacy.senderEncryptEnabled
+        let senderName = encrypt ? WaybillPrivacy.maskName(record.sender.name) : record.sender.name
+        let senderMobile = encrypt ? WaybillPrivacy.maskMobile(record.sender.mobile) : record.sender.mobile
+        let senderAddr = encrypt ? WaybillPrivacy.maskedSenderAddress(record.sender) : record.sender.fullAddress
+
         return [
             "receiver_name": record.receiver.name,
             "receiver_mobile": record.receiver.displayMobile,
             "receiver_full_addr": record.receiver.fullAddress,
             "receiver_unit": "",
-            "sender_name": record.sender.name,
-            "sender_mobile": record.sender.mobile,
-            "sender_full_addr": record.sender.fullAddress,
+            "sender_name": senderName,
+            "sender_mobile": senderMobile,
+            "sender_full_addr": senderAddr,
             "sender_unit": "",
             "waybill_no": record.waybillNo,
             "route_code": record.routeCode,
