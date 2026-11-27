@@ -533,14 +533,14 @@ struct WaybillGeneratorView: View {
                 .font(.footnote)
                 .foregroundColor(.primary)
             Spacer()
-            barButton(title: "删除",
-                      enabled: !selectedPending.isEmpty && !batchRunning,
-                      danger: true) {
-                deleteRequest = DeleteRequest(scope: .pending, ids: Array(selectedPending))
-            }
             barButton(title: batchRunning ? "正在生成 \(batchDone)/\(batchTotal)" : "生成选中（\(selectedPending.count)）",
                       enabled: generateEnabled) {
                 batchGenerate()
+            }
+            barButton(title: "删除选中（\(selectedPending.count)）",
+                      enabled: !selectedPending.isEmpty && !batchRunning,
+                      danger: true) {
+                deleteRequest = DeleteRequest(scope: .pending, ids: Array(selectedPending))
             }
         }
     }
