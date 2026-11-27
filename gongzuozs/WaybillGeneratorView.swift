@@ -145,7 +145,11 @@ struct WaybillGeneratorView: View {
                     }
                 }
             }
-            .sheet(item: $activeSheet) { sheet in
+            .sheet(item: $activeSheet, onDismiss: {
+                // 子页关闭时都会写回数据触发列表重算，容易跟关窗抢时序导致 activeSheet 没归零，
+                // 这里兜底清一次，避免之后点折叠/展开时把上一次的窗口又弹出来
+                activeSheet = nil
+            }) { sheet in
                 switch sheet {
                 case .receiver(let draft):
                     ReceiverEditorView(receiver: draft) { saved in
@@ -1070,7 +1074,7 @@ struct ReceiverEditorView: View {
                         ZStack(alignment: .topLeading) {
                             TextEditor(text: $pasteText)
                                 .font(.subheadline)
-                                .frame(minHeight: 110, maxHeight: 130)
+                                .frame(height: 110)
                                 .id(editorKey)
                             if pasteText.isEmpty {
                                 Text("粘贴姓名[尾数]、手机号、省市区地址，自动拆到下面")
@@ -1608,8 +1612,9 @@ struct WaybillSettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("返回") {
-                        commit()
                         presentationMode.wrappedValue.dismiss()
+                        // commit() 会改 store.sender 触发列表重算，跟关窗抢时序会让窗口状态丢，挪到下一拍写
+                        DispatchQueue.main.async { commit() }
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -1660,7 +1665,9 @@ struct WaybillSettingsView: View {
                         secondaryButton: .cancel(Text("取消")))
                 }
             }
-            .onDisappear { commit() }
+            .onDisappear {
+                DispatchQueue.main.async { commit() }
+            }
         }
         .navigationViewStyle(.stack)
         .sheet(isPresented: $showMaskEditor, onDismiss: {
