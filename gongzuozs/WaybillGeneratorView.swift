@@ -853,6 +853,10 @@ struct ReceiverEditorView: View {
                                     .allowsHitTesting(false)
                             }
                         }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.primary.opacity(0.45), lineWidth: 1)
+                        )
 
                         // 删除 / 粘贴：输入框外面单独一行，左删除、右粘贴，中间留空（与外网查询一致）
                         // 不用 Button：Form 的 Section 会把整块当一行 cell 抢走按钮点击，
@@ -1393,10 +1397,23 @@ struct RecognizeSheet: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("粘贴内容"),
-                        footer: Text("支持多段：空行分隔，或每段以「姓名[尾数]」开头。")) {
-                    TextEditor(text: $text)
-                        .frame(minHeight: 180)
+                Section(footer: Text("支持多段：空行分隔，或每段以「姓名[尾数]」开头。")) {
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $text)
+                            .frame(minHeight: 180)
+                        if text.isEmpty {
+                            Text("粘贴姓名[尾数]、手机号、省市区地址，自动拆到下面")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 8)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Color.primary.opacity(0.45), lineWidth: 1)
+                    )
                 }
                 if !results.isEmpty {
                     Section(header: Text("识别结果（\(results.count) 条）")) {
