@@ -262,7 +262,7 @@ struct WaybillGeneratorView: View {
                 pendingContent(receiver)
             }
         }
-        .listRowBackground(Color(UIColor.tertiarySystemFill))
+        .listRowBackground(Color(UIColor.secondarySystemGroupedBackground))
         // 滑动删除自己接，不用 onDelete：onDelete 的语义是「数据已经删掉了」，
         // 这里还要二次确认，数据没动会让行滑出去又弹回来
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -287,6 +287,7 @@ struct WaybillGeneratorView: View {
                 }
                 Text(receiver.name.isEmpty ? "未命名" : receiver.name)
                     .font(.caption)
+                    .fontWeight(.semibold)
                     .foregroundColor(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
@@ -298,11 +299,12 @@ struct WaybillGeneratorView: View {
                 }
             }
             if !receiver.mobile.isEmpty {
-                Text(receiver.mobile).font(.caption).foregroundColor(.primary)
+                Text(receiver.mobile).font(.caption).fontWeight(.semibold).foregroundColor(.primary)
             }
             if !receiver.fullAddress.isEmpty {
                 Text(receiver.fullAddress)
                     .font(.caption)
+                    .fontWeight(.semibold)
                     .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -429,7 +431,7 @@ struct WaybillGeneratorView: View {
                 generatedContent(receiver)
             }
         }
-        .listRowBackground(Color(UIColor.tertiarySystemFill))
+        .listRowBackground(Color(UIColor.secondarySystemGroupedBackground))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if !generatedSelecting {
                 Button(role: .destructive) {
@@ -450,6 +452,7 @@ struct WaybillGeneratorView: View {
                 }
                 Text(receiver.name.isEmpty ? "未命名" : receiver.name)
                     .font(.caption)
+                    .fontWeight(.semibold)
                     .foregroundColor(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
@@ -484,11 +487,12 @@ struct WaybillGeneratorView: View {
                 }
             }
             if !receiver.mobile.isEmpty {
-                Text(receiver.mobile).font(.caption).foregroundColor(.primary)
+                Text(receiver.mobile).font(.caption).fontWeight(.semibold).foregroundColor(.primary)
             }
             if !receiver.fullAddress.isEmpty {
                 Text(receiver.fullAddress)
                     .font(.caption)
+                    .fontWeight(.semibold)
                     .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -892,12 +896,18 @@ struct WaybillGeneratorView: View {
             if let toast = toastText {
                 Text(toast)
                     .font(.subheadline)
-                    .foregroundColor(.white)
+                    .foregroundColor(.primary)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.black.opacity(0.82))
+                            // 跟随系统外观：浅色白底深字，深色深灰底白字
+                            .fill(Color(UIColor { trait in
+                                trait.userInterfaceStyle == .dark
+                                    ? UIColor.secondarySystemBackground
+                                    : UIColor.systemBackground
+                            }))
+                            .shadow(color: Color.black.opacity(0.15), radius: 10, y: 3)
                     )
                     .padding(.bottom, 28)
                     .transition(.opacity)
