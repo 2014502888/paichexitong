@@ -290,13 +290,21 @@ enum WaybillRenderer {
 
         case "line":
             cg.setStrokeColor(UIColor.black.cgColor)
-            cg.setLineWidth(1)
+            // 线宽按 dpi 折成设备像素、最少 1 dot，300dpi 出图仍是 1px，观感不变。
+            // 真正的问题不是线宽，是线心落点：203dpi 下 y 会缩成小数（如 201.918），
+            // 1 dot 的黑被劈在两个像素行上（58% / 42%），只剩浅灰，热敏驱动二值化就丢。
+            // 之前那版坐标没缩放的错版反而看得见，正因为 y=298.4 落在行 298 的 90%，
+            // 一烧就是实的。所以这里把线心吸附到像素格中心（整数 + 0.5），
+            // 1 dot 完整落在单行里，100% 实黑，而且粗细还是原来那一条。
+            cg.setLineWidth(max(1, (1.0 * s).rounded()))
             if w >= h {
-                cg.move(to: CGPoint(x: x, y: y + h / 2))
-                cg.addLine(to: CGPoint(x: x + w, y: y + h / 2))
+                let cy = floor(y + h / 2) + 0.5
+                cg.move(to: CGPoint(x: x, y: cy))
+                cg.addLine(to: CGPoint(x: x + w, y: cy))
             } else {
-                cg.move(to: CGPoint(x: x + w / 2, y: y))
-                cg.addLine(to: CGPoint(x: x + w / 2, y: y + h))
+                let cx = floor(x + w / 2) + 0.5
+                cg.move(to: CGPoint(x: cx, y: y))
+                cg.addLine(to: CGPoint(x: cx, y: y + h))
             }
             cg.strokePath()
 
