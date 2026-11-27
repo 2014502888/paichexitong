@@ -29,9 +29,9 @@ struct AreaPickerRow: View {
 
             if manual {
                 HStack(spacing: 6) {
-                    manualField("省", text: $prov, width: 116)
-                    manualField("市", text: $city, width: 124)
-                    manualField("区/县", text: $county, width: 88)
+                    manualField("省", text: $prov, width: 104)
+                    manualField("市", text: $city, width: 114)
+                    manualField("区/县", text: $county, width: 82)
                 }
             } else {
                 HStack(spacing: 6) {
@@ -91,10 +91,11 @@ struct AreaPickerRow: View {
 
     private func manualField(_ placeholder: String, text: Binding<String>, width: CGFloat) -> some View {
         TextField(placeholder, text: text)
-            .font(.system(size: 12))
+            .font(.system(size: 11))
             .foregroundColor(.primary)
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 7)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
             .padding(.vertical, 7)
             .frame(width: width)
             .frame(minHeight: 36)
@@ -109,7 +110,7 @@ struct AreaPickerRow: View {
             Text(title.isEmpty ? placeholder : title)
                 .font(.system(size: 13))
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .minimumScaleFactor(0.55)
                 .foregroundColor(title.isEmpty ? Color.primary.opacity(0.5) : Color.primary)
             Image(systemName: "chevron.down")
                 .font(.system(size: 9))
