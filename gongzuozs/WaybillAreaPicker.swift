@@ -50,6 +50,8 @@ struct AreaPickerRow: View {
             }
         }
         .padding(.vertical, 2)
+        // 手动输入 / 下拉切换时不做布局动画，避免下面内容跟着缩放跳动
+        .transaction { $0.animation = nil }
         .onAppear {
             // 识别/旧数据里的地名如果不在最新区划库里，自动切手动，避免吞内容
             if !prov.isEmpty && !canSwitchToPicker() { manual = true }

@@ -949,6 +949,7 @@ struct ReceiverEditorView: View {
                     Divider()
 
                     AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
 
                     Divider()
 
