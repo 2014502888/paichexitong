@@ -32,6 +32,9 @@ struct WaybillGeneratorView: View {
     @State private var loadingId: UUID?
     @State private var alertText = ""
     @State private var showAlert = false
+    /// 复制成功提示：浮层 1.5 秒自动消失，不再弹「好」按钮
+    @State private var toastText: String?
+    @State private var toastToken = 0
 
     // 待生成勾选
     @State private var pendingSelecting = false
@@ -135,6 +138,7 @@ struct WaybillGeneratorView: View {
             .alert(isPresented: $showAlert) {
                 Alert(title: Text("提示"), message: Text(alertText), dismissButton: .default(Text("好")))
             }
+            .overlay(alignment: .bottom) { toastView }
             .safeAreaInset(edge: .bottom) {
                 bottomBar
             }
@@ -412,8 +416,7 @@ struct WaybillGeneratorView: View {
                     .fontWeight(.semibold)
                 Button {
                     UIPasteboard.general.string = receiver.waybillNo
-                    alertText = "已复制单号 \(receiver.waybillNo)"
-                    showAlert = true
+                    showToast("已复制单号 \(receiver.waybillNo)")
                 } label: {
                     Image(systemName: "doc.on.doc").font(.caption)
                 }
@@ -681,6 +684,37 @@ struct WaybillGeneratorView: View {
         }
     }
 
+    // MARK: 复制提示
+
+    private var toastView: some View {
+        Group {
+            if let toast = toastText {
+                Text(toast)
+                    .font(.subheadline)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.black.opacity(0.82))
+                    )
+                    .padding(.bottom, 28)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    /// 复制成功提示：1.5 秒后自动消失，连续复制会重置计时
+    private func showToast(_ text: String) {
+        toastToken += 1
+        let token = toastToken
+        withAnimation(.easeOut(duration: 0.18)) { toastText = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            guard token == toastToken else { return }
+            withAnimation(.easeIn(duration: 0.18)) { toastText = nil }
+        }
+    }
+
     // MARK: 批量操作
 
     private func copySelectedWaybills() {
@@ -690,8 +724,7 @@ struct WaybillGeneratorView: View {
         generatedSelecting = false
         selectedGenerated = []
         showAllGenerated = false
-        alertText = "已复制 \(targets.count) 个单号"
-        showAlert = true
+        showToast("已复制 \(targets.count) 个单号")
     }
 
     private func exportSelectedImages() {
