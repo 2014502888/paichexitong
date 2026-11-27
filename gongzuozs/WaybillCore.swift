@@ -59,6 +59,12 @@ struct SenderProfile: Codable, Equatable {
     static let defaultSenderNo = "1100079970565"
     static let defaultKey = "c410ff1d7d019db31a16147acbf599b9"
     static let defaultEndpoint = "http://211.156.195.180/eis-itf-webext/interface"
+    /// 电商标快（8 开头）走 AMP 加密接口，这三个是它的默认参数
+    static let defaultAmpEndpoint = "https://api.ems.com.cn/amp-prod-api/f/amp/api/open"
+    static let defaultAmpAuthorization = "SQLfw5V74e9zT7Vz"
+    static let defaultAmpKeyBase64 = "dWpCTU5kOWkxU1BoTFpRUA=="
+    /// 电商标快的协议客户代码单独存，跟 1/9 开头分开，改一边不影响另一边
+    static let defaultAmpSenderNo = "1100079970565"
 
     var name: String = ""
     var mobile: String = ""
@@ -67,8 +73,39 @@ struct SenderProfile: Codable, Equatable {
     var county: String = ""
     var address: String = ""
     var senderNo: String = SenderProfile.defaultSenderNo
+    var ampSenderNo: String = SenderProfile.defaultAmpSenderNo
     var key: String = SenderProfile.defaultKey
     var endpoint: String = SenderProfile.defaultEndpoint
+    var ampEndpoint: String = SenderProfile.defaultAmpEndpoint
+    var ampAuthorization: String = SenderProfile.defaultAmpAuthorization
+    var ampKeyBase64: String = SenderProfile.defaultAmpKeyBase64
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case name, mobile, prov, city, county, address, senderNo, key, endpoint
+        case ampSenderNo, ampEndpoint, ampAuthorization, ampKeyBase64
+    }
+
+    /// 自定义解码：老数据没有 amp* 三个键，缺键时回落到默认值，不能整体解崩
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        mobile = try c.decodeIfPresent(String.self, forKey: .mobile) ?? ""
+        prov = try c.decodeIfPresent(String.self, forKey: .prov) ?? "福建省"
+        city = try c.decodeIfPresent(String.self, forKey: .city) ?? "泉州市"
+        county = try c.decodeIfPresent(String.self, forKey: .county) ?? ""
+        address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
+        senderNo = try c.decodeIfPresent(String.self, forKey: .senderNo) ?? SenderProfile.defaultSenderNo
+        ampSenderNo = try c.decodeIfPresent(String.self, forKey: .ampSenderNo) ?? SenderProfile.defaultAmpSenderNo
+        key = try c.decodeIfPresent(String.self, forKey: .key) ?? SenderProfile.defaultKey
+        endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? SenderProfile.defaultEndpoint
+        ampEndpoint = try c.decodeIfPresent(String.self, forKey: .ampEndpoint) ?? SenderProfile.defaultAmpEndpoint
+        ampAuthorization = try c.decodeIfPresent(String.self, forKey: .ampAuthorization)
+            ?? SenderProfile.defaultAmpAuthorization
+        ampKeyBase64 = try c.decodeIfPresent(String.self, forKey: .ampKeyBase64)
+            ?? SenderProfile.defaultAmpKeyBase64
+    }
 
     var fullAddress: String {
         var parts: [String] = []
@@ -83,7 +120,8 @@ struct SenderProfile: Codable, Equatable {
     }
 
     var isValid: Bool {
-        !name.isEmpty && !mobile.isEmpty && !prov.isEmpty && !city.isEmpty
+        // 区县必填：邮政按省/市/区县算分拣码，缺区县精度只到市级
+        !name.isEmpty && !mobile.isEmpty && !prov.isEmpty && !city.isEmpty && !county.isEmpty
             && !address.isEmpty && !senderNo.isEmpty
     }
 }
@@ -178,6 +216,8 @@ final class WaybillStore: ObservableObject {
 
     private let senderKey = "waybill.sender.v1"
     private let receiversKey = "waybill.receivers.v1"
+    /// 批量取号期间挂起自动保存：不然每改一条都要把整份列表编码写一次盘
+    var saveSuspended = false
 
     private init() {
         let defaults = UserDefaults.standard
@@ -201,6 +241,14 @@ final class WaybillStore: ObservableObject {
     }
 
     private func saveReceivers() {
+        guard !saveSuspended else { return }
+        guard let data = try? JSONEncoder().encode(receivers) else { return }
+        UserDefaults.standard.set(data, forKey: receiversKey)
+    }
+
+    /// 批量结束后手工落一次盘，配合 saveSuspended 用；顺带把挂起开关复位，防止异常中断后一直不存盘
+    func flushReceivers() {
+        saveSuspended = false
         guard let data = try? JSONEncoder().encode(receivers) else { return }
         UserDefaults.standard.set(data, forKey: receiversKey)
     }
@@ -265,7 +313,7 @@ enum PostalWaybillService {
     }
 
     static func take(product: WaybillProduct, sender: SenderProfile, receiver: ReceiverEntry) async throws -> WaybillTakeResult {
-        guard sender.isValid else { throw WaybillError.message("请先完善寄件人信息") }
+        guard sender.isValid else { throw WaybillError.message("请先在设置页补全寄件人：姓名、手机、省、市、区县、详细地址缺一不可") }
         guard receiver.isReadyToTake else { throw WaybillError.message("收件人姓名、手机、省市区、地址不能为空") }
 
         // 电商标快（8 开头）走 AMP 加密接口，其余走 EIS 明文接口

@@ -150,6 +150,7 @@ struct WaybillGeneratorView: View {
                 case .receiver(let draft):
                     ReceiverEditorView(receiver: draft) { saved in
                         upsertReceiver(saved)
+                        backfillRouteCode(for: saved)
                     }
                 case .preview(let records, let index):
                     WaybillPreviewView(records: records, startIndex: index)
@@ -725,6 +726,26 @@ struct WaybillGeneratorView: View {
         }
     }
 
+    /// 手填单号保存后，拿单号 + 收件地址补查一次分拣码（010003）
+    /// 地址不全就先不查，等补完信息再保存会再触发；查不到就留空，不影响保存
+    private func backfillRouteCode(for entry: ReceiverEntry) {
+        let no = entry.waybillNo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !no.isEmpty, entry.routeCode.isEmpty, entry.isReadyToTake else { return }
+        Task { @MainActor in
+            do {
+                let result = try await AmpWaybillService.queryRouteCode(
+                    waybillNo: no, receiver: entry, sender: store.sender)
+                guard !result.routeCode.isEmpty else { return }
+                if let idx = store.receivers.firstIndex(where: { $0.id == entry.id }) {
+                    store.receivers[idx].routeCode = result.routeCode
+                    store.receivers[idx].markDest = result.datoubi
+                }
+            } catch {
+                // 单号不属于本网点、地址匹配不上、网络异常等，都保持空白
+            }
+        }
+    }
+
     private func takeWaybill(_ receiver: ReceiverEntry) {
         guard receiver.product.autoTakeEnabled else {
             alertText = "该产品暂不支持自动取号"
@@ -772,6 +793,7 @@ struct WaybillGeneratorView: View {
         batchTotal = targets.count
         batchDone = 0
         batchRunning = true
+        store.saveSuspended = true
 
         Task { @MainActor in
             var failures: [String] = []
@@ -796,6 +818,8 @@ struct WaybillGeneratorView: View {
             batchRunning = false
             pendingSelecting = false
             selectedPending = []
+            store.saveSuspended = false
+            store.flushReceivers()
             let success = batchTotal - failures.count
             if failures.isEmpty {
                 alertText = "已生成 \(success) 条单号"
@@ -1002,10 +1026,12 @@ struct WaybillGeneratorView: View {
 
         var rows: [[String]] = []
         for r in store.receivers where !r.waybillNo.isEmpty {
+            // 生成时间用这条记录自己的取号时间，不能用导出时刻
+            let created = r.createdAt.map { df.string(from: $0) } ?? ""
             rows.append([
                 r.waybillNo, r.product.title, r.name, r.mobile, r.phoneExt ?? "", r.prov, r.city, r.county,
                 r.address, r.skuName, store.sender.name, store.sender.mobile,
-                store.sender.fullAddress, r.routeCode, r.markDest, df.string(from: Date())
+                store.sender.fullAddress, r.routeCode, r.markDest, created
             ])
         }
 
@@ -1175,8 +1201,18 @@ struct ReceiverEditorView: View {
                         }
                     }
 
+                    // 单号：填了就直接按这个号生成，不再走接口取新号
+                    boxed {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("单号")
+                                .font(.subheadline)
+                                .foregroundColor(.primary)
+                            borderedField("已有单号，可不填", text: $draft.waybillNo, keyboard: .numberPad)
+                        }
+                    }
+
                     // 生成必填说明：铺满整行，浅色浅灰底、深色深灰底
-                    Text("收件人姓名，手机，省市区，地址不能为空，否则无法生成单号！")
+                    Text("收件人姓名，手机，省市区，地址不能为空，否则无法生成单号！填写单号后不再重新获取新单号。")
                         .font(.footnote)
                         .foregroundColor(.primary)
                         .padding(10)
@@ -1201,7 +1237,16 @@ struct ReceiverEditorView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("保存") {
-                        onSave(draft)
+                        var entry = draft
+                        let no = entry.waybillNo.trimmingCharacters(in: .whitespacesAndNewlines)
+                        entry.waybillNo = no
+                        // 手填了单号就当已生成，不再走接口；清空单号则退回待生成
+                        if no.isEmpty {
+                            entry.createdAt = nil
+                        } else if entry.createdAt == nil {
+                            entry.createdAt = Date()
+                        }
+                        onSave(entry)
                         presentationMode.wrappedValue.dismiss()
                     }
                 }
@@ -1261,7 +1306,7 @@ struct ReceiverEditorView: View {
     private var hasDraftContent: Bool {
         !draft.name.isEmpty || !draft.mobile.isEmpty || !(draft.phoneExt ?? "").isEmpty
             || !draft.prov.isEmpty || !draft.city.isEmpty || !draft.county.isEmpty
-            || !draft.address.isEmpty || !draft.skuName.isEmpty
+            || !draft.address.isEmpty || !draft.skuName.isEmpty || !draft.waybillNo.isEmpty
     }
 
     private var canClearDraft: Bool { hasDraftContent }
@@ -1294,6 +1339,8 @@ struct ReceiverEditorView: View {
         draft.county = ""
         draft.address = ""
         draft.skuName = ""
+        draft.waybillNo = ""
+        draft.createdAt = nil
     }
 }
 
@@ -1424,12 +1471,17 @@ struct WaybillSettingsView: View {
     @State private var draft: SenderProfile
     @State private var isEditing = false
     @State private var activeAlert: SettingsAlert?
+    /// 加密规则编辑页
+    @State private var showMaskEditor = false
+    /// 编辑页是点了「完成」还是取消退出
+    @State private var maskEditorCommitted = false
     /// 寄件人信息加密开关：只影响面单上打印出来的内容，默认关闭
     @AppStorage(WaybillPrivacy.senderEncryptKey) private var encryptSender = false
 
     private enum SettingsAlert: String, Identifiable {
         case clearSender
         case restorePostal
+        case restoreAmp
 
         var id: String { rawValue }
     }
@@ -1464,8 +1516,12 @@ struct WaybillSettingsView: View {
                                 .foregroundColor(.primary)
                             Toggle("", isOn: $encryptSender)
                                 .labelsHidden()
+                                .onChange(of: encryptSender) { value in
+                                    // 打开开关就进规则页：设哪一项、从第几位到第几位
+                                    if value { showMaskEditor = true }
+                                }
                             Spacer(minLength: 8)
-                            Text("清空全部参数")
+                            Text("清空以上寄件人信息")
                                 .font(.subheadline)
                                 .foregroundColor(.red)
                                 .padding(.horizontal, 10)
@@ -1478,21 +1534,41 @@ struct WaybillSettingsView: View {
                                 .onTapGesture { activeAlert = .clearSender }
                         }
                     }
-                    if isEditing {
-                        Text("清空只清姓名、手机、省市区和详细地址，不影响下面的邮政接口。开启「寄件人信息加密」后，打出来的面单上寄件人姓名只留姓、手机只留后四位、详细地址只留前六个字，App 里显示和取号接口仍是完整信息。")
-                            .font(.footnote)
-                            .foregroundColor(.primary)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(infoCardColor)
-                            )
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    }
                 } header: {
                     Text("寄件人").foregroundColor(.primary)
+                }
+                .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+                Section {
+                    if isEditing {
+                        editRow("网点客户号", "请输入网点客户号", text: $draft.ampSenderNo, keyboard: .numberPad)
+                        editRow("接口地址", "请输入接口地址", text: $draft.ampEndpoint)
+                        editRow("授权码", "请输入授权码", text: $draft.ampAuthorization)
+                        editRow("SM4 密钥", "请输入 SM4 密钥", text: $draft.ampKeyBase64)
+                    } else {
+                        infoRow("网点客户号", draft.ampSenderNo)
+                        infoRow("接口地址", draft.ampEndpoint)
+                        infoRow("授权码", draft.ampAuthorization)
+                        infoRow("SM4 密钥", draft.ampKeyBase64)
+                    }
+                    if isEditing {
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            Text("还原默认参数")
+                                .font(.subheadline)
+                                .foregroundColor(.red)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .stroke(Color.red, lineWidth: 1)
+                                )
+                                .contentShape(Rectangle())
+                                .onTapGesture { activeAlert = .restoreAmp }
+                        }
+                    }
+                } header: {
+                    Text("电商标快接口").foregroundColor(.primary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
@@ -1522,21 +1598,8 @@ struct WaybillSettingsView: View {
                                 .onTapGesture { activeAlert = .restorePostal }
                         }
                     }
-                    if isEditing {
-                        Text("只影响取号用的网点参数，点「还原默认参数」恢复内置正式网点。")
-                            .font(.footnote)
-                            .foregroundColor(.primary)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(infoCardColor)
-                            )
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    }
                 } header: {
-                    Text("邮政接口").foregroundColor(.primary)
+                    Text("快递包裹/标准快递接口").foregroundColor(.primary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))
             }
@@ -1560,8 +1623,8 @@ struct WaybillSettingsView: View {
                 switch item {
                 case .clearSender:
                     return Alert(
-                        title: Text("清空寄件人参数"),
-                        message: Text("姓名、手机、省市区和详细地址会全部清空，邮政接口参数不受影响。"),
+                        title: Text("清空寄件人信息"),
+                        message: Text("姓名、手机、省市区和详细地址会全部清空，接口参数不受影响。"),
                         primaryButton: .destructive(Text("清空")) {
                             draft.name = ""
                             draft.mobile = ""
@@ -1583,24 +1646,36 @@ struct WaybillSettingsView: View {
                             commit()
                         },
                         secondaryButton: .cancel(Text("取消")))
+                case .restoreAmp:
+                    return Alert(
+                        title: Text("还原默认参数"),
+                        message: Text("电商标快的网点客户号、接口地址、授权码、SM4 密钥都会恢复成内置默认值。"),
+                        primaryButton: .destructive(Text("还原")) {
+                            draft.ampSenderNo = SenderProfile.defaultAmpSenderNo
+                            draft.ampEndpoint = SenderProfile.defaultAmpEndpoint
+                            draft.ampAuthorization = SenderProfile.defaultAmpAuthorization
+                            draft.ampKeyBase64 = SenderProfile.defaultAmpKeyBase64
+                            commit()
+                        },
+                        secondaryButton: .cancel(Text("取消")))
                 }
             }
             .onDisappear { commit() }
         }
         .navigationViewStyle(.stack)
+        .sheet(isPresented: $showMaskEditor, onDismiss: {
+            // 没点「完成」就退出来，说明没打算启用，开关退回关闭
+            if !maskEditorCommitted { encryptSender = false }
+            maskEditorCommitted = false
+        }) {
+            SenderMaskEditorView(sender: draft) {
+                maskEditorCommitted = true
+            }
+        }
     }
 
     private func commit() {
         if sender != draft { sender = draft }
-    }
-
-    /// 说明卡片底色：浅色纯白、深色深灰，跟分组背景分得开
-    private var infoCardColor: Color {
-        Color(UIColor { trait in
-            trait.userInterfaceStyle == .dark
-                ? UIColor.tertiarySystemBackground
-                : UIColor.secondarySystemGroupedBackground
-        })
     }
 
     /// 编辑态的行：标题在左、输入框在右，跟非编辑态的信息行一一对应，省市区保持下拉
@@ -1695,6 +1770,13 @@ struct RecognizeSheet: View {
                         }
                         .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
+                }
+            }
+            .onChange(of: text) { _ in
+                // 识别过之后又改了文本：旧结果作废，否则「全部添加」加进去的是上一版内容
+                if recognized {
+                    recognized = false
+                    results = []
                 }
             }
         }

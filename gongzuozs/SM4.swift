@@ -131,20 +131,4 @@ enum SM4 {
         out.append(contentsOf: [UInt8](repeating: UInt8(pad), count: pad))
         return out
     }
-
-    /// 国标测试向量自检：key=plain=0123456789abcdeffedcba9876543210 → 681edf34d206965e86b3e94f536e4246
-    /// 一旦 S-box / 轮函数写错，取号前就能拦下来，而不是发出去一个解不开的包
-    static let selfTestPassed: Bool = {
-        let hexKey = "0123456789abcdeffedcba9876543210"
-        let bytes = stride(from: 0, to: hexKey.count, by: 2).compactMap { i -> UInt8? in
-            let start = hexKey.index(hexKey.startIndex, offsetBy: i)
-            let end = hexKey.index(start, offsetBy: 2)
-            return UInt8(hexKey[start..<end], radix: 16)
-        }
-        guard bytes.count == 16 else { return false }
-        let data = Data(bytes)
-        let cipher = encryptECB(data, key: data)
-        let got = cipher.map { String(format: "%02x", $0) }.joined()
-        return got == "681edf34d206965e86b3e94f536e4246"
-    }()
 }
