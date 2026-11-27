@@ -29,9 +29,9 @@ struct AreaPickerRow: View {
 
             if manual {
                 HStack(spacing: 6) {
-                    manualField("省", text: $prov, width: 104)
-                    manualField("市", text: $city, width: 114)
-                    manualField("区/县", text: $county, width: 82)
+                    manualField("省", text: $prov, width: 100)
+                    manualField("市", text: $city, width: 112)
+                    manualField("区/县", text: $county, width: 80)
                 }
             } else {
                 HStack(spacing: 6) {

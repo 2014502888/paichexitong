@@ -949,7 +949,6 @@ struct ReceiverEditorView: View {
                     Divider()
 
                     AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
 
                     Divider()
 
@@ -1226,7 +1225,6 @@ struct WaybillSettingsView: View {
                         editRow("姓名", "请输入姓名", text: $draft.name)
                         editRow("手机号", "请输入手机号", text: $draft.mobile, keyboard: .numberPad)
                         AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
                         editRow("详细地址", "请输入详细地址", text: $draft.address)
                     } else {
                         infoRow("姓名", draft.name)
