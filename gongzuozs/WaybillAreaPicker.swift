@@ -35,7 +35,7 @@ struct AreaPickerRow: View {
                 }
             } else {
                 HStack(spacing: 6) {
-                    regionMenu(title: prov, placeholder: "省", options: parser.provinceNames()) { name in
+                    regionMenu(title: prov, placeholder: "省（必选择）", options: parser.provinceNames()) { name in
                         prov = name
                         city = ""
                         county = ""

@@ -224,7 +224,8 @@ struct WaybillGeneratorView: View {
                         .foregroundColor(.blue)
                 }
                 Text(receiver.name.isEmpty ? "未命名" : receiver.name)
-                    .font(.headline)
+                    .font(.caption)
+                    .foregroundColor(.primary)
                 Text(receiver.product.title)
                     .font(.caption2)
                     .padding(.horizontal, 6)
@@ -358,7 +359,8 @@ struct WaybillGeneratorView: View {
                         .foregroundColor(.blue)
                 }
                 Text(receiver.name.isEmpty ? "未命名" : receiver.name)
-                    .font(.headline)
+                    .font(.caption)
+                    .foregroundColor(.primary)
                 Text(receiver.product.title)
                     .font(.caption2)
                     .padding(.horizontal, 6)
@@ -836,7 +838,7 @@ struct ReceiverEditorView: View {
         NavigationView {
             Form {
                 Section {
-                    VStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 10) {
                         ZStack(alignment: .topLeading) {
                             TextEditor(text: $pasteText)
                                 .font(.subheadline)
@@ -845,7 +847,7 @@ struct ReceiverEditorView: View {
                             if pasteText.isEmpty {
                                 Text("粘贴姓名[尾数]、手机号、省市区地址，自动拆到下面")
                                     .font(.footnote)
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(.secondary)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 8)
                                     .allowsHitTesting(false)
@@ -895,32 +897,29 @@ struct ReceiverEditorView: View {
                             .padding(.horizontal, 34)
                     }
                     .padding(.vertical, 2)
-                }
 
-                Section(header: Text("面单类型").foregroundColor(.primary)) {
+                    Divider()
+
                     Menu {
                         ForEach(WaybillProduct.allCases) { p in
                             Button(p.detail) { draft.product = p }
                         }
                     } label: {
                         HStack {
-                            Text("类型")
-                                .foregroundColor(.primary)
+                            Text("面单类型")
                             Spacer()
                             Text(draft.product.detail)
                                 .font(.subheadline)
-                                .foregroundColor(.primary)
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.caption2)
-                                .foregroundColor(.primary)
                         }
+                        .foregroundColor(.primary)
                         .contentShape(Rectangle())
                     }
-                }
-                Section {
-                    // 上面一行标签、下面一行输入框，两行宽度一一对齐：
-                    // 手机号按 13 位数字的宽度占位，虚拟号转尾数按 6 个中文字宽度占位，
-                    // 这两个贴在最右边（间距 6），剩下的宽度全部给姓名
+                    .padding(.vertical, 6)
+
+                    Divider()
+
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Text("姓名")
@@ -945,22 +944,31 @@ struct ReceiverEditorView: View {
                             .frame(width: 92)
                         }
                     }
-                    .padding(.vertical, 2)
-                }
-                Section {
+                    .padding(.vertical, 4)
+
+                    Divider()
+
                     AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
+
+                    Divider()
+
                     VStack(alignment: .leading, spacing: 6) {
                         Text("详细地址")
                             .font(.subheadline)
                             .foregroundColor(.primary)
                         borderedField("详细地址", text: $draft.address)
                     }
-                    .padding(.vertical, 2)
-                }
-                Section(header: Text("内件").foregroundColor(.primary)) {
-                    borderedField("商品名称 / 规格", text: $draft.skuName)
-                        .padding(.vertical, 2)
+                    .padding(.vertical, 4)
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("内件")
+                            .font(.subheadline)
+                            .foregroundColor(.primary)
+                        borderedField("商品名称 / 规格", text: $draft.skuName)
+                    }
+                    .padding(.vertical, 4)
                 }
             }
             .navigationTitle("收件人")
