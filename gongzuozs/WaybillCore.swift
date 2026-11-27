@@ -95,6 +95,8 @@ struct ReceiverEntry: Codable, Identifiable, Equatable {
     var waybillNo: String = ""
     var routeCode: String = ""
     var markDest: String = ""
+    /// 成功取到单号的时间（已生成行显示用），旧数据没有就是 nil
+    var createdAt: Date? = nil
 
     var fullAddress: String {
         var parts: [String] = []

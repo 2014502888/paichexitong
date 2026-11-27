@@ -111,7 +111,8 @@ struct GongzuozhushouMainView: View {
     }
 
     // 胶囊配色：蓝-绿-黄-紫-深青（前五色与安卓 Flutter 首页一致）
-    private var blue: Color { Color(red: 0.13, green: 0.59, blue: 0.95) }    // #2196F3    private var green: Color { Color(red: 0.30, green: 0.69, blue: 0.31) }   // #4CAF50
+    private var blue: Color { Color(red: 0.13, green: 0.59, blue: 0.95) }    // #2196F3
+    private var green: Color { Color(red: 0.30, green: 0.69, blue: 0.31) }   // #4CAF50
     private var yellow: Color { Color(red: 0.98, green: 0.66, blue: 0.15) }  // #F9A825
     private var purple: Color { Color(red: 0.61, green: 0.15, blue: 0.69) }  // #9C27B0
     private var teal: Color { Color(red: 0.0, green: 0.514, blue: 0.561) }   // #00838F 条码生成

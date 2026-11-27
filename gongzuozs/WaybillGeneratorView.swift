@@ -432,7 +432,10 @@ struct WaybillGeneratorView: View {
         return f
     }()
 
-    private func timeText(_ date: Date) -> String { Self.timeFormatter.string(from: date) }
+    private static func timeText(_ date: Date?) -> String {
+        guard let date = date else { return "—" }
+        return timeFormatter.string(from: date)
+    }
 
     private func toggleGenerated(_ receiver: ReceiverEntry) {
         guard generatedSelecting else { return }
@@ -547,6 +550,7 @@ struct WaybillGeneratorView: View {
                     updated.waybillNo = result.waybillNo
                     updated.routeCode = result.routeCode
                     updated.markDest = result.markDestinationCode
+                    updated.createdAt = Date()
                     if let idx = store.receivers.firstIndex(where: { $0.id == receiver.id }) {
                         store.receivers[idx] = updated
                     }
@@ -594,6 +598,7 @@ struct WaybillGeneratorView: View {
                     updated.waybillNo = result.waybillNo
                     updated.routeCode = result.routeCode
                     updated.markDest = result.markDestinationCode
+                    updated.createdAt = Date()
                     if let idx = store.receivers.firstIndex(where: { $0.id == receiver.id }) {
                         store.receivers[idx] = updated
                     }
