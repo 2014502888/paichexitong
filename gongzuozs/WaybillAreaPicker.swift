@@ -29,9 +29,9 @@ struct AreaPickerRow: View {
 
             if manual {
                 HStack(spacing: 6) {
-                    manualField("省", text: $prov)
-                    manualField("市", text: $city)
-                    manualField("区/县", text: $county)
+                    manualField("省", text: $prov, width: 116)
+                    manualField("市", text: $city, width: 124)
+                    manualField("区/县", text: $county, width: 88)
                 }
             } else {
                 HStack(spacing: 6) {
@@ -63,6 +63,7 @@ struct AreaPickerRow: View {
             ForEach(options, id: \.self) { name in
                 Button(name) { onSelect(name) }
             }
+            Button("不选") { onSelect("") }
         } label: {
             menuLabel(title: title, placeholder: placeholder)
         }
@@ -82,18 +83,20 @@ struct AreaPickerRow: View {
                     if cityEmpty { city = pair.element.city }
                 }
             }
+            Button("不选") { county = "" }
         } label: {
             menuLabel(title: county, placeholder: cityEmpty ? "区/县（可跳过市）" : "区/县")
         }
     }
 
-    private func manualField(_ placeholder: String, text: Binding<String>) -> some View {
+    private func manualField(_ placeholder: String, text: Binding<String>, width: CGFloat) -> some View {
         TextField(placeholder, text: text)
-            .font(.system(size: 13))
+            .font(.system(size: 12))
             .foregroundColor(.primary)
+            .multilineTextAlignment(.leading)
             .padding(.horizontal, 7)
             .padding(.vertical, 7)
-            .frame(minHeight: 36)
+            .frame(width: width, minHeight: 36)
             .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(6)
     }

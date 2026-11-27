@@ -83,15 +83,17 @@ final class WaybillAreaParser {
         return s
     }
 
-    // MARK: - 下拉数据源（按行政区划编码排序，便于阅读）
+    // MARK: - 下拉数据源（按名称拼音 A-Z 排序，菜单里看起来一致）
 
     func provinceNames() -> [String] {
-        provinces.sorted { $0.code < $1.code }.map { $0.name }
+        provinces.map { $0.name }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     func cityNames(province: String) -> [String] {
         guard let pCode = provinceCode(province), let cities = citiesByProv[pCode] else { return [] }
-        return cities.sorted { $0.code < $1.code }.map { $0.name }
+        return cities.map { $0.name }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     func countyNames(province: String, city: String) -> [String] {
@@ -100,8 +102,8 @@ final class WaybillAreaParser {
               let counties = countiesByCity[cCode] else { return [] }
         return counties
             .filter { $0.name != "市辖区" && $0.name != city }
-            .sorted { $0.code < $1.code }
             .map { $0.name }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     /// 市未选时列出全省区县（带所属市），选中后由调用方回填市
@@ -115,6 +117,7 @@ final class WaybillAreaParser {
                 result.append((county: county.name, city: c.name))
             }
         }
+        result.sort { $0.county.localizedStandardCompare($1.county) == .orderedAscending }
         return result
     }
 
