@@ -74,7 +74,7 @@ struct DanhaoBarcodeView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 6) {
                     Button {
-                        activeSheet = .generator
+                        showSheet(.generator)
                     } label: {
                         Text("生成")
                             .font(.subheadline)
@@ -82,7 +82,7 @@ struct DanhaoBarcodeView: View {
                     }
 
                     Button {
-                        activeSheet = .history
+                        showSheet(.history)
                     } label: {
                         Text("历史")
                             .font(.subheadline)
@@ -113,7 +113,7 @@ struct DanhaoBarcodeView: View {
         } message: {
             Text("PDF 适合整批打印；图片每个单号一张，适合单独发送。")
         }
-        .sheet(item: $activeSheet) { sheet in
+        .sheet(item: $activeSheet, onDismiss: { activeSheet = nil }) { sheet in
             switch sheet {
             case .detail(let index):
                 NavigationView {
@@ -155,6 +155,14 @@ struct DanhaoBarcodeView: View {
     }
 
     // MARK: - 输入区
+
+    /// 先清掉当前 sheet 再延迟弹出，避免「关一个弹一个」的状态竞争
+    private func showSheet(_ sheet: DanhaoSheet) {
+        activeSheet = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            activeSheet = sheet
+        }
+    }
 
     private var inputSection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -241,7 +249,7 @@ struct DanhaoBarcodeView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(codes.enumerated()), id: \.offset) { index, code in
                                 Button {
-                                    activeSheet = .detail(index)
+                                    showSheet(.detail(index))
                                 } label: {
                                     HStack(spacing: 12) {
                                         Text(code)

@@ -96,7 +96,8 @@ struct AreaPickerRow: View {
             .multilineTextAlignment(.leading)
             .padding(.horizontal, 7)
             .padding(.vertical, 7)
-            .frame(width: width, minHeight: 36)
+            .frame(width: width)
+            .frame(minHeight: 36)
             .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(6)
     }

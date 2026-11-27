@@ -164,14 +164,17 @@ struct FireworksView: View {
         }
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
-        .onAppear {
-            // 主页面每次出现（启动 / 从系统返回——无论按钮、手势还是派车通知，
-            // pop 回根视图都会重新 appear）都播放一次烟花；
-            // 先置 false 再置 true，保证重复出现时动画一定重新播放
-            makeParticles()
-            play = false
-            DispatchQueue.main.async { play = true }
-        }
+        .onAppear { restart() }
+        .onChange(of: size) { _ in restart() }
+    }
+
+    /// 尺寸没稳定（首次进页面 geo.size 可能还是 0）时不生成粒子，
+    /// 等 onChange 拿到真实屏幕尺寸再重播，避免烟花全挤在左上角
+    private func restart() {
+        guard size.width > 1, size.height > 1 else { return }
+        makeParticles()
+        play = false
+        DispatchQueue.main.async { play = true }
     }
 
     private func makeParticles() {
