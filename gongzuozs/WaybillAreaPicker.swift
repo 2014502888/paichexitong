@@ -92,31 +92,20 @@ struct AreaPickerRow: View {
         }
     }
 
-    /// 手动输入框：留空时与下拉框同宽（占位只显示 省 / 市 / 区，不带括号提示），
-    /// 有内容时按字数估算宽度，短则收窄、长则到上限，不会一上来就占满
+    /// 手动输入框：与下拉框完全同宽（省 104 / 市 112 / 区 82），
+    /// 空着、有内容、切换前后都不变宽度，避免一切缩放跳动
     private func manualField(_ placeholder: String, text: Binding<String>, baseWidth: CGFloat) -> some View {
-        let trimmed = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isEmpty = trimmed.isEmpty
-        let width = isEmpty ? baseWidth : min(max(estimatedTextWidth(trimmed) + 16, 46), baseWidth)
-
-        return TextField(placeholder, text: text)
+        TextField(placeholder, text: text)
             .font(.system(size: 11))
             .foregroundColor(.primary)
             .multilineTextAlignment(.leading)
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 7)
-            .frame(width: width)
+            .frame(width: baseWidth)
             .frame(minHeight: 36)
             .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(6)
-    }
-
-    /// 11pt 字号下的宽度估算：中文按 11、英文数字按 7
-    private func estimatedTextWidth(_ s: String) -> CGFloat {
-        s.reduce(CGFloat(0)) { partial, ch in
-            partial + (ch.isASCII ? 7 : 11)
-        }
     }
 
     /// 下拉显示的标签：单行 + 自适应宽度，长地名（如新疆维吾尔自治区）自动缩字号到 0.65 倍，
