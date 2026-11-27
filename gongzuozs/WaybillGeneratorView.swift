@@ -546,20 +546,18 @@ struct WaybillGeneratorView: View {
     }
 
     private var generatedBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                bottomAction("复制单号（\(selectedGenerated.count)）",
-                             enabled: !selectedGenerated.isEmpty) {
-                    copySelectedWaybills()
-                }
-                bottomAction("导出图片（\(selectedGenerated.count)）",
-                             enabled: !selectedGenerated.isEmpty) {
-                    exportSelectedImages()
-                }
-                bottomAction("导出 PDF（\(selectedGenerated.count)）",
-                             enabled: !selectedGenerated.isEmpty) {
-                    exportSelectedPDF()
-                }
+        HStack(spacing: 8) {
+            bottomAction("复制单号（\(selectedGenerated.count)）",
+                         enabled: !selectedGenerated.isEmpty) {
+                copySelectedWaybills()
+            }
+            bottomAction("导出图片（\(selectedGenerated.count)）",
+                         enabled: !selectedGenerated.isEmpty) {
+                exportSelectedImages()
+            }
+            bottomAction("导出 PDF（\(selectedGenerated.count)）",
+                         enabled: !selectedGenerated.isEmpty) {
+                exportSelectedPDF()
             }
             bottomAction("删除选中（\(selectedGenerated.count)）",
                          enabled: !selectedGenerated.isEmpty, danger: true) {
