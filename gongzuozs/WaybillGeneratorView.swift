@@ -166,7 +166,7 @@ struct WaybillGeneratorView: View {
             if pendingReceivers.isEmpty {
                 Text("没有待生成的收件人")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary)
             }
             ForEach(pendingReceivers) { receiver in
                 pendingRow(receiver)
@@ -249,12 +249,12 @@ struct WaybillGeneratorView: View {
                 }
             }
             if !receiver.mobile.isEmpty {
-                Text(receiver.mobile).font(.caption).foregroundColor(.secondary)
+                Text(receiver.mobile).font(.caption).foregroundColor(.primary)
             }
             if !receiver.fullAddress.isEmpty {
                 Text(receiver.fullAddress)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !pendingSelecting {
@@ -298,7 +298,7 @@ struct WaybillGeneratorView: View {
             if generatedReceivers.isEmpty {
                 Text("还没有生成过单号")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary)
             }
             ForEach(visibleGenerated) { receiver in
                 generatedRow(receiver)
@@ -396,12 +396,12 @@ struct WaybillGeneratorView: View {
                 }
             }
             if !receiver.mobile.isEmpty {
-                Text(receiver.mobile).font(.caption).foregroundColor(.secondary)
+                Text(receiver.mobile).font(.caption).foregroundColor(.primary)
             }
             if !receiver.fullAddress.isEmpty {
                 Text(receiver.fullAddress)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
@@ -419,14 +419,20 @@ struct WaybillGeneratorView: View {
                 Spacer()
             }
             .padding(.top, 2)
-            if !receiver.routeCode.isEmpty || !receiver.markDest.isEmpty {
-                Text("大头笔 \(receiver.routeCode)  \(receiver.markDest)")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
+            Text("生成时间 \(Self.timeText(receiver.createdAt))")
+                .font(.caption2)
+                .foregroundColor(.primary)
         }
         .padding(.vertical, 4)
     }
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    private func timeText(_ date: Date) -> String { Self.timeFormatter.string(from: date) }
 
     private func toggleGenerated(_ receiver: ReceiverEntry) {
         guard generatedSelecting else { return }
@@ -464,7 +470,7 @@ struct WaybillGeneratorView: View {
         HStack(spacing: 12) {
             Text("已选 \(selectedPending.count) 个")
                 .font(.footnote)
-                .foregroundColor(.secondary)
+                .foregroundColor(.primary)
             Spacer()
             Button {
                 batchGenerate()
@@ -834,7 +840,7 @@ struct ReceiverEditorView: View {
                             if pasteText.isEmpty {
                                 Text("粘贴姓名[尾数]、手机号、省市区地址，自动拆到下面")
                                     .font(.footnote)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(.primary)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 8)
                                     .allowsHitTesting(false)
@@ -886,11 +892,24 @@ struct ReceiverEditorView: View {
                     .padding(.vertical, 2)
                 }
 
-                Section(header: Text("面单类型")) {
-                    Picker("类型", selection: $draft.product) {
+                Section(header: Text("面单类型").foregroundColor(.primary)) {
+                    Menu {
                         ForEach(WaybillProduct.allCases) { p in
-                            Text(p.detail).tag(p)
+                            Button(p.detail) { draft.product = p }
                         }
+                    } label: {
+                        HStack {
+                            Text("类型")
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text(draft.product.detail)
+                                .font(.subheadline)
+                                .foregroundColor(.primary)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
+                                .foregroundColor(.primary)
+                        }
+                        .contentShape(Rectangle())
                     }
                 }
                 Section {
@@ -910,29 +929,32 @@ struct ReceiverEditorView: View {
                         .foregroundColor(.primary)
 
                         HStack(spacing: 6) {
-                            TextField("姓名", text: $draft.name)
+                            borderedField("姓名", text: $draft.name)
                                 .frame(maxWidth: .infinity)
-                            TextField("手机号", text: $draft.mobile)
-                                .keyboardType(.numberPad)
+                            borderedField("手机号", text: $draft.mobile, keyboard: .numberPad)
                                 .frame(width: 110)
-                            TextField("尾数", text: Binding(
+                            borderedField("尾数", text: Binding(
                                 get: { draft.phoneExt ?? "" },
                                 set: { draft.phoneExt = $0.isEmpty ? nil : $0 }
-                            ))
-                            .keyboardType(.numberPad)
+                            ), keyboard: .numberPad)
                             .frame(width: 92)
                         }
-                        .font(.subheadline)
-                        .textFieldStyle(.plain)
                     }
                     .padding(.vertical, 2)
                 }
                 Section {
                     AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
-                    TextField("详细地址", text: $draft.address)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("详细地址")
+                            .font(.subheadline)
+                            .foregroundColor(.primary)
+                        borderedField("详细地址", text: $draft.address)
+                    }
+                    .padding(.vertical, 2)
                 }
-                Section(header: Text("内件")) {
-                    TextField("商品名称 / 规格", text: $draft.skuName)
+                Section(header: Text("内件").foregroundColor(.primary)) {
+                    borderedField("商品名称 / 规格", text: $draft.skuName)
+                        .padding(.vertical, 2)
                 }
             }
             .navigationTitle("收件人")
@@ -951,6 +973,21 @@ struct ReceiverEditorView: View {
             .onChange(of: pasteText) { _ in applyRecognized() }
         }
         .navigationViewStyle(.stack)
+    }
+
+    /// 带圆角描边的输入框：描边跟主色走，浅色深色都清楚
+    private func borderedField(_ placeholder: String, text: Binding<String>,
+                               keyboard: UIKeyboardType = .default) -> some View {
+        TextField(placeholder, text: text)
+            .font(.subheadline)
+            .keyboardType(keyboard)
+            .foregroundColor(.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .stroke(Color.primary.opacity(0.35), lineWidth: 1)
+            )
     }
 
     private func pasteFromClipboard() {
@@ -1171,10 +1208,10 @@ struct WaybillSettingsView: View {
             Form {
                 Section {
                     if isEditing {
-                        TextField("姓名", text: $draft.name)
-                        TextField("手机号", text: $draft.mobile).keyboardType(.numberPad)
+                        editRow("姓名", "请输入姓名", text: $draft.name)
+                        editRow("手机号", "请输入手机号", text: $draft.mobile, keyboard: .numberPad)
                         AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
-                        TextField("详细地址", text: $draft.address)
+                        editRow("详细地址", "请输入详细地址", text: $draft.address)
                     } else {
                         infoRow("姓名", draft.name)
                         infoRow("手机号", draft.mobile)
@@ -1192,18 +1229,19 @@ struct WaybillSettingsView: View {
                         }
                     }
                 } header: {
-                    Text("寄件人")
+                    Text("寄件人").foregroundColor(.primary)
                 } footer: {
                     if isEditing {
                         Text("清空只清姓名、手机、省市区和详细地址，不影响下面的邮政接口。")
+                            .foregroundColor(.primary)
                     }
                 }
 
                 Section {
                     if isEditing {
-                        TextField("网点客户号", text: $draft.senderNo).keyboardType(.numberPad)
-                        TextField("密钥", text: $draft.key)
-                        TextField("接口地址", text: $draft.endpoint)
+                        editRow("网点客户号", "请输入网点客户号", text: $draft.senderNo, keyboard: .numberPad)
+                        editRow("密钥", "请输入密钥", text: $draft.key)
+                        editRow("接口地址", "请输入接口地址", text: $draft.endpoint)
                     } else {
                         infoRow("网点客户号", draft.senderNo)
                         infoRow("密钥", draft.key)
@@ -1217,10 +1255,11 @@ struct WaybillSettingsView: View {
                         }
                     }
                 } header: {
-                    Text("邮政接口")
+                    Text("邮政接口").foregroundColor(.primary)
                 } footer: {
                     if isEditing {
                         Text("只影响取号用的网点参数，点「还原默认参数」恢复内置正式网点。")
+                            .foregroundColor(.primary)
                     }
                 }
             }
@@ -1278,9 +1317,21 @@ struct WaybillSettingsView: View {
         if sender != draft { sender = draft }
     }
 
+    /// 编辑态的行：标题在左、输入框在右，跟非编辑态的信息行一一对应，省市区保持下拉
+    private func editRow(_ title: String, _ placeholder: String, text: Binding<String>,
+                         keyboard: UIKeyboardType = .default) -> some View {
+        HStack {
+            Text(title).foregroundColor(.primary)
+            TextField(placeholder, text: text)
+                .keyboardType(keyboard)
+                .multilineTextAlignment(.trailing)
+                .foregroundColor(.primary)
+        }
+    }
+
     private func infoRow(_ title: String, _ value: String) -> some View {
         HStack(alignment: .top) {
-            Text(title).foregroundColor(.secondary)
+            Text(title).foregroundColor(.primary)
             Spacer()
             Text(value.isEmpty ? "未设置" : value)
                 .multilineTextAlignment(.trailing)
@@ -1316,12 +1367,12 @@ struct RecognizeSheet: View {
                                     .font(.headline)
                                 Text(entry.displayMobile.isEmpty ? "未识别到手机号" : entry.displayMobile)
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(.primary)
                                 Text([entry.prov, entry.city, entry.county, entry.address]
                                         .filter { !$0.isEmpty }
                                         .joined(separator: " "))
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(.primary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .padding(.vertical, 2)

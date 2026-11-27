@@ -39,6 +39,7 @@ struct DanhaoBarcodeView: View {
             inputSection
             resultList
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .navigationTitle("条码生成")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -183,7 +184,7 @@ struct DanhaoBarcodeView: View {
                 }
             }
             .font(.subheadline)
-            .foregroundColor(inputHintIsWarning && showsInputHint && !inputIsEmpty ? .orange : .secondary)
+            .foregroundColor(inputHintIsWarning && showsInputHint && !inputIsEmpty ? .orange : .primary)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
 
@@ -489,7 +490,7 @@ struct DanhaoBarcodeDetailView: View {
             if codes.isEmpty {
                 Text("没有单号")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 GeometryReader { geo in

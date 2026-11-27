@@ -98,24 +98,22 @@ struct AreaPickerRow: View {
             .cornerRadius(6)
     }
 
-    /// 下拉显示的标签，长地名自动两行；文字用主色，浅色/深色跟随系统
+    /// 下拉显示的标签：单行 + 自适应宽度，长地名（如新疆维吾尔自治区）自动缩字号到 0.65 倍，
+    /// 三段并排一行放得下；文字与箭头都用主色，浅色黑、深色白
     private func menuLabel(title: String, placeholder: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             Text(title.isEmpty ? placeholder : title)
                 .font(.system(size: 13))
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
                 .foregroundColor(title.isEmpty ? Color.primary.opacity(0.5) : Color.primary)
-            Spacer(minLength: 0)
             Image(systemName: "chevron.down")
                 .font(.system(size: 9))
-                .foregroundColor(.secondary)
+                .foregroundColor(.primary)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .frame(minHeight: 36, alignment: .leading)
         .background(Color(UIColor.secondarySystemBackground))
         .cornerRadius(6)
     }
