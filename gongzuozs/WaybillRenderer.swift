@@ -237,15 +237,15 @@ enum WaybillRenderer {
             let rect = CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
 
             if (el.rotation ?? 0) == 270 {
-                let tmpFmt = UIGraphicsImageRendererFormat()
-                tmpFmt.scale = 1
-                let tmp = UIGraphicsImageRenderer(size: CGSize(width: max(w, 1), height: max(h, 1)), format: tmpFmt).image { c in
-                    UIColor.white.setFill()
-                    c.fill(CGRect(x: 0, y: 0, width: max(w, 1), height: max(h, 1)))
-                    (text as NSString).draw(in: CGRect(x: 0, y: 0, width: max(w, 1), height: max(h, 1)), withAttributes: attrs)
-                }
-                let rotated = rotateImage(tmp, degrees: -90)
-                rotated.draw(in: rect)
+                // 竖排文本：整块顺时针转 90°，字符保持横向，从上往下排（邮政竖排单号就这个效果）
+                cg.saveGState()
+                cg.translateBy(x: x + w / 2, y: y + h / 2)
+                cg.rotate(by: .pi / 2)
+                (text as NSString).draw(
+                    in: CGRect(x: -h / 2, y: -w / 2, width: max(h, 1), height: max(w, 1)),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: attrs, context: nil)
+                cg.restoreGState()
                 return
             }
 
@@ -269,18 +269,13 @@ enum WaybillRenderer {
             guard let image = barcodeImage(value, targetWidth: max(w, h)) else { return }
             let rect = CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
             if (el.rotation ?? 0) == 270 {
-                // 竖排条码：旋转后按比例缩放居中，直接铺满元素框会横向压扁成条纹
-                let rotated = rotateImage(image, degrees: -90)
-                let rw = rotated.size.width
-                let rh = rotated.size.height
-                if rw > 0 && rh > 0 {
-                    let scale = min(rect.width / rw, rect.height / rh)
-                    let nw = max(1, rw * scale)
-                    let nh = max(1, rh * scale)
-                    rotated.draw(in: CGRect(x: x + (rect.width - nw) / 2,
-                                            y: y + (rect.height - nh) / 2,
-                                            width: nw, height: nh))
-                }
+                // 竖排条码：同样整块顺时针转 90°，按框的实际比例铺满
+                cg.saveGState()
+                cg.translateBy(x: rect.midX, y: rect.midY)
+                cg.rotate(by: .pi / 2)
+                image.draw(in: CGRect(x: -rect.height / 2, y: -rect.width / 2,
+                                      width: max(rect.height, 1), height: max(rect.width, 1)))
+                cg.restoreGState()
             } else {
                 // 按元素区域填满，不再限制 1.5 倍，否则条码又窄又矮
                 let scale = min(rect.width / image.size.width, rect.height / image.size.height)
