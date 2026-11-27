@@ -9,6 +9,10 @@ struct AreaPickerRow: View {
     @Binding var city: String
     @Binding var county: String
     @State private var manual = false
+    /// 手动输入框按内容实测的宽度，用来做“随内容自适应”
+    @State private var provW: CGFloat = 0
+    @State private var cityW: CGFloat = 0
+    @State private var countyW: CGFloat = 0
 
     private var parser: WaybillAreaParser { WaybillAreaParser.shared }
 
@@ -29,9 +33,9 @@ struct AreaPickerRow: View {
 
             if manual {
                 HStack(spacing: 6) {
-                    manualField("省", text: $prov, width: 100)
-                    manualField("市", text: $city, width: 112)
-                    manualField("区/县", text: $county, width: 80)
+                    manualField("省", title: "省", text: $prov, measured: $provW, baseWidth: 104)
+                    manualField("市", title: "市", text: $city, measured: $cityW, baseWidth: 112)
+                    manualField("区/县", title: "区/县", text: $county, measured: $countyW, baseWidth: 82)
                 }
             } else {
                 HStack(spacing: 6) {
@@ -91,8 +95,15 @@ struct AreaPickerRow: View {
         }
     }
 
-    private func manualField(_ placeholder: String, text: Binding<String>, width: CGFloat) -> some View {
-        TextField(placeholder, text: text)
+    /// 手动输入框：留空时保持原来的固定宽度（占位只显示 省 / 市 / 区，不带括号提示），
+    /// 有内容时按文字实际宽度自适应，短则收窄、长则到上限
+    private func manualField(_ placeholder: String, title: String, text: Binding<String>,
+                             measured: Binding<CGFloat>, baseWidth: CGFloat) -> some View {
+        let trimmed = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isEmpty = trimmed.isEmpty
+        let width = isEmpty ? baseWidth : min(max(measured.wrappedValue, 46), baseWidth)
+
+        return TextField(placeholder, text: text)
             .font(.system(size: 11))
             .foregroundColor(.primary)
             .multilineTextAlignment(.leading)
@@ -103,6 +114,21 @@ struct AreaPickerRow: View {
             .frame(minHeight: 36)
             .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(6)
+            // 用同样的字符串量一遍宽度，有内容时才按内容收放
+            .background(
+                Text(isEmpty ? title : trimmed)
+                    .font(.system(size: 11))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .background(
+                        GeometryReader { g in
+                            Color.clear
+                                .onAppear { measured.wrappedValue = g.size.width + 12 }
+                                .onChange(of: g.size.width) { w in measured.wrappedValue = w + 12 }
+                        }
+                    )
+                    .hidden()
+            )
     }
 
     /// 下拉显示的标签：单行 + 自适应宽度，长地名（如新疆维吾尔自治区）自动缩字号到 0.65 倍，

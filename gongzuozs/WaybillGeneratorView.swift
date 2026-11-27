@@ -855,7 +855,7 @@ struct ReceiverEditorView: View {
                         }
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(Color.primary.opacity(0.45), lineWidth: 1)
+                                .stroke(Color.primary, lineWidth: 1)
                         )
 
                         // 删除 / 粘贴：输入框外面单独一行，左删除、右粘贴，中间留空（与外网查询一致）
@@ -1003,7 +1003,7 @@ struct ReceiverEditorView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.primary.opacity(0.45), lineWidth: 1)
+                    .stroke(Color.primary, lineWidth: 1)
             )
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
@@ -1248,6 +1248,7 @@ struct WaybillSettingsView: View {
                         editRow("手机号", "请输入手机号", text: $draft.mobile, keyboard: .numberPad)
                         AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
                         editRow("详细地址", "请输入详细地址", text: $draft.address)
+                        Divider()
                     } else {
                         infoRow("姓名", draft.name)
                         infoRow("手机号", draft.mobile)
@@ -1258,18 +1259,26 @@ struct WaybillSettingsView: View {
                         infoRow("详细地址", draft.address)
                     }
                     if isEditing {
-                        HStack(spacing: 10) {
-                            Toggle("寄件人信息加密", isOn: $encryptSender)
+                        HStack(spacing: 8) {
+                            Text("寄件人信息加密")
                                 .font(.subheadline)
                                 .foregroundColor(.primary)
-                            Spacer(minLength: 6)
+                            Toggle("", isOn: $encryptSender)
+                                .labelsHidden()
+                            Spacer(minLength: 8)
                             Text("清空全部参数")
                                 .font(.subheadline)
                                 .foregroundColor(.red)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .stroke(Color.red, lineWidth: 1)
+                                )
                                 .contentShape(Rectangle())
                                 .onTapGesture { activeAlert = .clearSender }
                         }
-                        .listRowSeparator(.hidden)
+                        Divider()
                     }
                 } header: {
                     Text("寄件人").foregroundColor(.primary)
@@ -1291,10 +1300,18 @@ struct WaybillSettingsView: View {
                         infoRow("接口地址", draft.endpoint)
                     }
                     if isEditing {
-                        Button(role: .destructive) {
+                        Button {
                             activeAlert = .restorePostal
                         } label: {
                             Text("还原默认参数")
+                                .font(.subheadline)
+                                .foregroundColor(.red)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .stroke(Color.red, lineWidth: 1)
+                                )
                         }
                     }
                 } header: {
@@ -1412,7 +1429,7 @@ struct RecognizeSheet: View {
                     }
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(Color.primary.opacity(0.45), lineWidth: 1)
+                            .stroke(Color.primary, lineWidth: 1)
                     )
                 }
                 if !results.isEmpty {
