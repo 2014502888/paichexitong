@@ -53,6 +53,19 @@ struct WaybillGeneratorView: View {
     @State private var showAllGenerated = false
     // 待生成区默认只显示 3 条
     @State private var showAllPending = false
+    // 删除二次确认（滑动删除、批量删除都走这里）
+    @State private var deleteRequest: DeleteRequest?
+
+    private enum DeleteScope {
+        case pending
+        case generated
+    }
+
+    private struct DeleteRequest: Identifiable {
+        let id = UUID()
+        let scope: DeleteScope
+        let ids: [UUID]
+    }
 
     private enum GeneratorSheet: Identifiable {
         case receiver(ReceiverEntry)
@@ -151,6 +164,7 @@ struct WaybillGeneratorView: View {
                 bottomBar
             }
         }
+        .overlay { deleteConfirmOverlay }
         .navigationViewStyle(.stack)
     }
 
@@ -184,9 +198,10 @@ struct WaybillGeneratorView: View {
                 pendingRow(receiver)
             }
             .onDelete { offsets in
+                guard !batchRunning, !pendingSelecting else { return }
                 let items = visiblePending
                 let ids = offsets.map { items[$0].id }
-                store.receivers.removeAll { ids.contains($0.id) }
+                deleteRequest = DeleteRequest(scope: .pending, ids: ids)
             }
         } header: {
             HStack(spacing: 10) {
@@ -340,6 +355,12 @@ struct WaybillGeneratorView: View {
             }
             ForEach(visibleGenerated) { receiver in
                 generatedRow(receiver)
+            }
+            .onDelete { offsets in
+                guard !generatedSelecting else { return }
+                let items = visibleGenerated
+                let ids = offsets.map { items[$0].id }
+                deleteRequest = DeleteRequest(scope: .generated, ids: ids)
             }
         } header: {
             HStack(spacing: 10) {
@@ -507,45 +528,66 @@ struct WaybillGeneratorView: View {
     }
 
     private var pendingBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Text("已选 \(selectedPending.count) 个")
                 .font(.footnote)
                 .foregroundColor(.primary)
             Spacer()
-            Button {
-                batchGenerate()
-            } label: {
-                Text(batchRunning ? "正在生成 \(batchDone)/\(batchTotal)" : "生成选中（\(selectedPending.count)）")
-                    .font(.subheadline)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 8)
+            barButton(title: "删除",
+                      enabled: !selectedPending.isEmpty && !batchRunning,
+                      danger: true) {
+                deleteRequest = DeleteRequest(scope: .pending, ids: Array(selectedPending))
             }
-            .buttonStyle(.plain)
-            .background(generateEnabled ? Color.blue : Color(UIColor.tertiarySystemFill))
-            .foregroundColor(generateEnabled ? .white : .secondary)
-            .cornerRadius(8)
-            .disabled(!generateEnabled)
+            barButton(title: batchRunning ? "正在生成 \(batchDone)/\(batchTotal)" : "生成选中（\(selectedPending.count)）",
+                      enabled: generateEnabled) {
+                batchGenerate()
+            }
         }
     }
 
     private var generatedBar: some View {
-        HStack(spacing: 8) {
-            bottomAction("复制单号（\(selectedGenerated.count)）",
-                         enabled: !selectedGenerated.isEmpty) {
-                copySelectedWaybills()
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                bottomAction("复制单号（\(selectedGenerated.count)）",
+                             enabled: !selectedGenerated.isEmpty) {
+                    copySelectedWaybills()
+                }
+                bottomAction("导出图片（\(selectedGenerated.count)）",
+                             enabled: !selectedGenerated.isEmpty) {
+                    exportSelectedImages()
+                }
+                bottomAction("导出 PDF（\(selectedGenerated.count)）",
+                             enabled: !selectedGenerated.isEmpty) {
+                    exportSelectedPDF()
+                }
             }
-            bottomAction("导出图片（\(selectedGenerated.count)）",
-                         enabled: !selectedGenerated.isEmpty) {
-                exportSelectedImages()
-            }
-            bottomAction("导出 PDF（\(selectedGenerated.count)）",
-                         enabled: !selectedGenerated.isEmpty) {
-                exportSelectedPDF()
+            bottomAction("删除选中（\(selectedGenerated.count)）",
+                         enabled: !selectedGenerated.isEmpty, danger: true) {
+                deleteRequest = DeleteRequest(scope: .generated, ids: Array(selectedGenerated))
             }
         }
     }
 
-    private func bottomAction(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    /// 底部条按钮：危险操作用红底
+    private func barButton(title: String, enabled: Bool, danger: Bool = false,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .background(enabled ? (danger ? Color.red : Color.blue) : Color(UIColor.tertiarySystemFill))
+        .foregroundColor(enabled ? .white : .secondary)
+        .cornerRadius(8)
+        .disabled(!enabled)
+    }
+
+    private func bottomAction(_ title: String, enabled: Bool, danger: Bool = false,
+                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.caption)
@@ -555,10 +597,77 @@ struct WaybillGeneratorView: View {
                 .padding(.vertical, 9)
         }
         .buttonStyle(.plain)
-        .background(enabled ? Color.blue : Color(UIColor.tertiarySystemFill))
+        .background(enabled ? (danger ? Color.red : Color.blue) : Color(UIColor.tertiarySystemFill))
         .foregroundColor(enabled ? .white : .secondary)
         .cornerRadius(8)
         .disabled(!enabled)
+    }
+
+    // MARK: 删除
+
+    /// 二次确认浮层：不用系统 alert，避免和提示 alert / 导出确认框抢同一个 present
+    @ViewBuilder
+    private var deleteConfirmOverlay: some View {
+        if let req = deleteRequest {
+            ZStack {
+                Color.black.opacity(0.25)
+                    .ignoresSafeArea()
+                    .onTapGesture { deleteRequest = nil }
+                VStack(spacing: 14) {
+                    Text("确认删除")
+                        .font(.headline)
+                        .foregroundColor(.primary)
+                    Text(req.scope == .pending
+                         ? "要删除 \(req.ids.count) 个待生成收件人吗？删除后无法恢复。"
+                         : "要删除 \(req.ids.count) 条已生成记录吗？单号也会一起删掉，无法恢复。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        Text("取消")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(Color(UIColor.tertiarySystemFill))
+                            .foregroundColor(.primary)
+                            .cornerRadius(8)
+                            .contentShape(Rectangle())
+                            .onTapGesture { deleteRequest = nil }
+                        Text("删除")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(Color.red)
+                            .foregroundColor(.white)
+                            .cornerRadius(8)
+                            .contentShape(Rectangle())
+                            .onTapGesture { performDelete(req) }
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: 300)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color(UIColor.secondarySystemGroupedBackground))
+                )
+                .shadow(color: Color.black.opacity(0.18), radius: 18, y: 6)
+            }
+        }
+    }
+
+    private func performDelete(_ req: DeleteRequest) {
+        let ids = req.ids
+        store.receivers.removeAll { ids.contains($0.id) }
+        if req.scope == .generated {
+            // 已生成的行删掉时，对应的历史记录一起清掉，避免导出里还留着
+            store.records.removeAll { ids.contains($0.receiver.id) }
+        }
+        selectedPending.subtract(ids)
+        selectedGenerated.subtract(ids)
+        pendingSelecting = false
+        generatedSelecting = false
+        deleteRequest = nil
     }
 
     // MARK: 逻辑
