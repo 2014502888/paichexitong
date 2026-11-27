@@ -117,11 +117,8 @@ struct ReceiverEntry: Codable, Identifiable, Equatable {
         return mobile
     }
 
-    var isValid: Bool {
-        !name.isEmpty && !mobile.isEmpty && !prov.isEmpty && !city.isEmpty && !address.isEmpty
-    }
-
-    /// 取号必填：姓名、手机、省市区（三项都要）、详细地址
+    /// 取号必填：姓名、手机、省市区（三项都要）、详细地址。
+    /// 生成按钮置灰、批量勾选、接口校验三处共用这一个判断
     var isReadyToTake: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !mobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -166,16 +163,12 @@ final class WaybillStore: ObservableObject {
     @Published var sender: SenderProfile {
         didSet { saveSender() }
     }
-    @Published var records: [WaybillRecord] {
-        didSet { saveRecords() }
-    }
-    /// 收件人草稿列表（未取号的也保留，方便反复编辑）
+    /// 收件人列表：未取号的在「待生成」，取到单号的进「已生成」，一份数据两个区共用
     @Published var receivers: [ReceiverEntry] {
         didSet { saveReceivers() }
     }
 
     private let senderKey = "waybill.sender.v1"
-    private let recordsKey = "waybill.records.v1"
     private let receiversKey = "waybill.receivers.v1"
 
     private init() {
@@ -185,12 +178,6 @@ final class WaybillStore: ObservableObject {
             sender = decoded
         } else {
             sender = SenderProfile()
-        }
-        if let data = defaults.data(forKey: recordsKey),
-           let decoded = try? JSONDecoder().decode([WaybillRecord].self, from: data) {
-            records = decoded
-        } else {
-            records = []
         }
         if let data = defaults.data(forKey: receiversKey),
            let decoded = try? JSONDecoder().decode([ReceiverEntry].self, from: data) {
@@ -205,23 +192,9 @@ final class WaybillStore: ObservableObject {
         UserDefaults.standard.set(data, forKey: senderKey)
     }
 
-    private func saveRecords() {
-        guard let data = try? JSONEncoder().encode(records) else { return }
-        UserDefaults.standard.set(data, forKey: recordsKey)
-    }
-
     private func saveReceivers() {
         guard let data = try? JSONEncoder().encode(receivers) else { return }
         UserDefaults.standard.set(data, forKey: receiversKey)
-    }
-
-    func addRecord(_ record: WaybillRecord) {
-        records.insert(record, at: 0)
-        if records.count > 500 { records = Array(records.prefix(500)) }
-    }
-
-    func clearRecords() {
-        records = []
     }
 }
 
@@ -288,7 +261,7 @@ enum PostalWaybillService {
             throw WaybillError.message("电商标快走邮政新接口（参数加密），当前版本暂不支持自动取号")
         }
         guard sender.isValid else { throw WaybillError.message("请先完善寄件人信息") }
-        guard receiver.isValid else { throw WaybillError.message("收件人姓名、手机、省市区、地址不能为空") }
+        guard receiver.isReadyToTake else { throw WaybillError.message("收件人姓名、手机、省市区、地址不能为空") }
 
         let serialNo = makeSerialNo()
         let json = makeLogisticsInterface(serialNo: serialNo, sender: sender, receiver: receiver, productNo: productNo)

@@ -61,8 +61,7 @@ struct WaybillGeneratorView: View {
         case generated
     }
 
-    private struct DeleteRequest: Identifiable {
-        let id = UUID()
+    private struct DeleteRequest {
         let scope: DeleteScope
         let ids: [UUID]
     }
@@ -87,8 +86,18 @@ struct WaybillGeneratorView: View {
         }
     }
 
+    /// 最新添加的排前面，默认只露 3 条时能直接看到刚加的那条
     private var pendingReceivers: [ReceiverEntry] {
-        store.receivers.filter { $0.waybillNo.isEmpty }
+        Array(store.receivers.filter { $0.waybillNo.isEmpty }.reversed())
+    }
+
+    /// 是否可以进批量勾选：信息不全或电商标快（暂不支持取号）的都置灰
+    private func canBatchTake(_ receiver: ReceiverEntry) -> Bool {
+        receiver.isReadyToTake && receiver.product.autoTakeEnabled
+    }
+
+    private var pendingSelectableCount: Int {
+        pendingReceivers.filter { canBatchTake($0) }.count
     }
 
     /// 最新的排前面
@@ -197,12 +206,6 @@ struct WaybillGeneratorView: View {
             ForEach(visiblePending) { receiver in
                 pendingRow(receiver)
             }
-            .onDelete { offsets in
-                guard !batchRunning, !pendingSelecting else { return }
-                let items = visiblePending
-                let ids = offsets.map { items[$0].id }
-                deleteRequest = DeleteRequest(scope: .pending, ids: ids)
-            }
         } header: {
             HStack(spacing: 10) {
                 Text("待生成（\(pendingReceivers.count)个）")
@@ -212,9 +215,10 @@ struct WaybillGeneratorView: View {
                 Spacer()
                 if pendingSelecting {
                     Button("全选") {
-                        selectedPending = Set(pendingReceivers.map { $0.id })
+                        selectedPending = Set(pendingReceivers.filter { canBatchTake($0) }.map { $0.id })
                     }
                     .font(.caption)
+                    .disabled(batchRunning)
                     Button("取消") {
                         pendingSelecting = false
                         selectedPending = []
@@ -233,7 +237,7 @@ struct WaybillGeneratorView: View {
                         selectedPending = []
                     }
                     .font(.caption)
-                    .disabled(pendingReceivers.isEmpty || generatedSelecting)
+                    .disabled(pendingSelectableCount == 0 || generatedSelecting)
                 }
             }
         }
@@ -250,14 +254,28 @@ struct WaybillGeneratorView: View {
             }
         }
         .listRowBackground(Color(UIColor.tertiarySystemFill))
+        // 滑动删除自己接，不用 onDelete：onDelete 的语义是「数据已经删掉了」，
+        // 这里还要二次确认，数据没动会让行滑出去又弹回来
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !pendingSelecting && !batchRunning {
+                Button(role: .destructive) {
+                    askDelete(.pending, [receiver.id])
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+            }
+        }
     }
 
     private func pendingContent(_ receiver: ReceiverEntry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if pendingSelecting {
-                    Image(systemName: selectedPending.contains(receiver.id) ? "checkmark.circle.fill" : "circle")
-                        .foregroundColor(.blue)
+                    // 信息不全 / 电商标快不能进批量，勾选框置灰不可点
+                    Image(systemName: canBatchTake(receiver)
+                          ? (selectedPending.contains(receiver.id) ? "checkmark.circle.fill" : "circle")
+                          : "xmark.circle")
+                        .foregroundColor(canBatchTake(receiver) ? .blue : Color.secondary)
                 }
                 Text(receiver.name.isEmpty ? "未命名" : receiver.name)
                     .font(.caption)
@@ -297,7 +315,7 @@ struct WaybillGeneratorView: View {
 
     /// 生成：信息不全（姓名/手机/省市区/详细地址）时灰色且点不动
     private func generateButton(_ receiver: ReceiverEntry) -> some View {
-        let ready = receiver.isReadyToTake && receiver.product.autoTakeEnabled
+        let ready = canBatchTake(receiver)
         let busy = loadingId == receiver.id
         let tint: Color = ready ? .blue : .gray
         return Button {
@@ -336,7 +354,7 @@ struct WaybillGeneratorView: View {
     }
 
     private func togglePending(_ receiver: ReceiverEntry) {
-        guard pendingSelecting, !batchRunning else { return }
+        guard pendingSelecting, !batchRunning, canBatchTake(receiver) else { return }
         if selectedPending.contains(receiver.id) {
             selectedPending.remove(receiver.id)
         } else {
@@ -355,12 +373,6 @@ struct WaybillGeneratorView: View {
             }
             ForEach(visibleGenerated) { receiver in
                 generatedRow(receiver)
-            }
-            .onDelete { offsets in
-                guard !generatedSelecting else { return }
-                let items = visibleGenerated
-                let ids = offsets.map { items[$0].id }
-                deleteRequest = DeleteRequest(scope: .generated, ids: ids)
             }
         } header: {
             HStack(spacing: 10) {
@@ -410,6 +422,15 @@ struct WaybillGeneratorView: View {
             }
         }
         .listRowBackground(Color(UIColor.tertiarySystemFill))
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !generatedSelecting {
+                Button(role: .destructive) {
+                    askDelete(.generated, [receiver.id])
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+            }
+        }
     }
 
     private func generatedContent(_ receiver: ReceiverEntry) -> some View {
@@ -537,7 +558,7 @@ struct WaybillGeneratorView: View {
             barButton(title: "删除选中（\(selectedPending.count)）",
                       enabled: !selectedPending.isEmpty && !batchRunning,
                       danger: true) {
-                deleteRequest = DeleteRequest(scope: .pending, ids: Array(selectedPending))
+                askDelete(.pending, Array(selectedPending))
             }
         }
     }
@@ -558,7 +579,7 @@ struct WaybillGeneratorView: View {
             }
             bottomAction("删除选中（\(selectedGenerated.count)）",
                          enabled: !selectedGenerated.isEmpty, danger: true) {
-                deleteRequest = DeleteRequest(scope: .generated, ids: Array(selectedGenerated))
+                askDelete(.generated, Array(selectedGenerated))
             }
         }
     }
@@ -605,9 +626,10 @@ struct WaybillGeneratorView: View {
     private var deleteConfirmOverlay: some View {
         if let req = deleteRequest {
             ZStack {
-                Color.black.opacity(0.25)
+                Color.black.opacity(0.3)
                     .ignoresSafeArea()
-                    .onTapGesture { deleteRequest = nil }
+                    .contentShape(Rectangle())
+                    .onTapGesture { cancelDelete() }
                 VStack(spacing: 14) {
                     Text("确认删除")
                         .font(.headline)
@@ -620,24 +642,30 @@ struct WaybillGeneratorView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 10) {
-                        Text("取消")
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(Color(UIColor.tertiarySystemFill))
-                            .foregroundColor(.primary)
-                            .cornerRadius(8)
-                            .contentShape(Rectangle())
-                            .onTapGesture { deleteRequest = nil }
-                        Text("删除")
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(Color.red)
-                            .foregroundColor(.white)
-                            .cornerRadius(8)
-                            .contentShape(Rectangle())
-                            .onTapGesture { performDelete(req) }
+                        Button {
+                            cancelDelete()
+                        } label: {
+                            Text("取消")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(Color(UIColor.tertiarySystemFill))
+                                .foregroundColor(.primary)
+                                .cornerRadius(8)
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            performDelete(req)
+                        } label: {
+                            Text("删除")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(Color.red)
+                                .foregroundColor(.white)
+                                .cornerRadius(8)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(18)
@@ -648,21 +676,40 @@ struct WaybillGeneratorView: View {
                 )
                 .shadow(color: Color.black.opacity(0.18), radius: 18, y: 6)
             }
+            .transition(.opacity)
+        }
+    }
+
+    private func askDelete(_ scope: DeleteScope, _ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        withAnimation(.easeOut(duration: 0.16)) {
+            deleteRequest = DeleteRequest(scope: scope, ids: ids)
+        }
+    }
+
+    private func cancelDelete() {
+        withAnimation(.easeOut(duration: 0.14)) {
+            deleteRequest = nil
         }
     }
 
     private func performDelete(_ req: DeleteRequest) {
         let ids = req.ids
         store.receivers.removeAll { ids.contains($0.id) }
-        if req.scope == .generated {
-            // 已生成的行删掉时，对应的历史记录一起清掉，避免导出里还留着
-            store.records.removeAll { ids.contains($0.receiver.id) }
+        switch req.scope {
+        case .pending:
+            selectedPending.subtract(ids)
+            pendingSelecting = false
+            // 删到只剩 3 条以内就收回折叠态，保持「默认只露 3 条」
+            if pendingReceivers.count <= 3 { showAllPending = false }
+        case .generated:
+            selectedGenerated.subtract(ids)
+            generatedSelecting = false
+            if generatedReceivers.count <= 3 { showAllGenerated = false }
         }
-        selectedPending.subtract(ids)
-        selectedGenerated.subtract(ids)
-        pendingSelecting = false
-        generatedSelecting = false
-        deleteRequest = nil
+        withAnimation(.easeOut(duration: 0.14)) {
+            deleteRequest = nil
+        }
     }
 
     // MARK: 逻辑
@@ -702,7 +749,6 @@ struct WaybillGeneratorView: View {
                         markDest: result.markDestinationCode,
                         receiver: updated,
                         sender: store.sender)
-                    store.addRecord(record)
                     loadingId = nil
                     activeSheet = .preview([record], 0)
                 }
@@ -716,9 +762,9 @@ struct WaybillGeneratorView: View {
         }
     }
 
-    /// 批量只跑勾选且还没有单号的，已生成的一律不碰
+    /// 批量只跑勾选且信息完整的，勾选态里信息不全的根本选不进来，这里再兜一层
     private func batchGenerate() {
-        let targets = pendingReceivers.filter { selectedPending.contains($0.id) }
+        let targets = pendingReceivers.filter { selectedPending.contains($0.id) && canBatchTake($0) }
         guard !targets.isEmpty, !batchRunning else { return }
         batchTotal = targets.count
         batchDone = 0
@@ -727,11 +773,6 @@ struct WaybillGeneratorView: View {
         Task { @MainActor in
             var failures: [String] = []
             for (index, receiver) in targets.enumerated() {
-                if !receiver.product.autoTakeEnabled {
-                    failures.append("\(receiver.name.isEmpty ? receiver.mobile : receiver.name)：电商标快暂不支持自动取号")
-                    batchDone = index + 1
-                    continue
-                }
                 do {
                     let result = try await PostalWaybillService.take(
                         product: receiver.product, sender: store.sender, receiver: receiver)
@@ -743,13 +784,6 @@ struct WaybillGeneratorView: View {
                     if let idx = store.receivers.firstIndex(where: { $0.id == receiver.id }) {
                         store.receivers[idx] = updated
                     }
-                    store.addRecord(WaybillRecord(
-                        product: receiver.product,
-                        waybillNo: result.waybillNo,
-                        routeCode: result.routeCode,
-                        markDest: result.markDestinationCode,
-                        receiver: updated,
-                        sender: store.sender))
                 } catch {
                     failures.append("\(receiver.name.isEmpty ? receiver.mobile : receiver.name)：\(error.localizedDescription)")
                 }

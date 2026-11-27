@@ -59,7 +59,8 @@ struct GongzuozhushouMainView: View {
         .onAppear {
             FullScreenBack.install()
             DanhaoImageCache.shared.cleanExpiredIfNeeded()
-            UIScrollView.appearance().backgroundColor = .clear
+            // 注意：这里不再设 UIScrollView.appearance().backgroundColor，
+            // 那是全 App 生效的，会让所有 List/Form 丢掉分组底色
             let navBar = UINavigationBar.appearance()
             navBar.setBackgroundImage(UIImage(), for: .default)
             navBar.shadowImage = UIImage()

@@ -118,6 +118,8 @@ struct AreaPickerRow: View {
                         .stroke(Color.primary.opacity(0.35), lineWidth: 1)
                 )
         }
+        // 外层也撑满，省/市两框才能确定地平分整宽
+        .frame(maxWidth: .infinity)
     }
 
     /// 下拉显示的标签：占满所在行，13 号字，长地名只有极端情况才缩
@@ -147,6 +149,7 @@ struct AreaPickerRow: View {
                     .stroke(Color.primary.opacity(0.35), lineWidth: 1)
             )
         }
+        .frame(maxWidth: .infinity)
     }
 
     /// 手动输入切回下拉前检查：标准全名才允许，匹配不到就留在手动模式
