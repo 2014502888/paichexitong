@@ -1295,21 +1295,6 @@ struct ReceiverEditorView: View {
         draft.address = ""
         draft.skuName = ""
     }
-
-    private func compactField(_ placeholder: String,
-                              text: Binding<String>,
-                              keyboard: UIKeyboardType = .default,
-                              width: CGFloat? = nil) -> some View {
-        TextField(placeholder, text: text)
-            .keyboardType(keyboard)
-            .font(.footnote)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .frame(minHeight: 36)
-            .background(Color(UIColor.secondarySystemBackground))
-            .cornerRadius(6)
-            .frame(width: width)
-    }
 }
 
 // MARK: - 面单预览（第 N/M 个，左右滑动切换，下滑返回）
@@ -1721,6 +1706,12 @@ struct PDFKitView: UIViewRepresentable {
     let data: Data
     var interactive: Bool = true
 
+    final class Coordinator {
+        var lastData: Data?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
@@ -1730,12 +1721,16 @@ struct PDFKitView: UIViewRepresentable {
         view.document = PDFDocument(data: data)
         // 预览翻页时不接手势，左右 swipe 和下滑返回交给外层
         view.isUserInteractionEnabled = interactive
+        context.coordinator.lastData = data
         return view
     }
 
     func updateUIView(_ uiView: PDFView, context: Context) {
-        if uiView.document == nil {
-            uiView.document = PDFDocument(data: data)
-        }
+        // 翻页时标题变了但内容不跟着变，就是因为这里原来只在 document 为空时才替换。
+        // 现在只要数据换了就换文档，否则左右滑动只看到「第 N/M 个」在变、面单还是上一张
+        guard context.coordinator.lastData != data else { return }
+        context.coordinator.lastData = data
+        uiView.document = PDFDocument(data: data)
+        uiView.autoScales = true
     }
 }
