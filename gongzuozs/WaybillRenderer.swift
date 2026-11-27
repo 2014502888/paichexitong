@@ -70,7 +70,6 @@ struct WaybillElement: Decodable {
     let wordwrap: Bool?
     let field: String?
     let showtext: Bool?
-    let zoom: Double?
     let barType: String?
     let shape: String?
     let framew: Double?
@@ -79,7 +78,7 @@ struct WaybillElement: Decodable {
     enum CodingKeys: String, CodingKey {
         case kind = "type"
         case name, left, top, w, h, text, datafield, font, halign, valign, rotation, wordwrap
-        case field, showtext, zoom, shape, framew, diagonal
+        case field, showtext, shape, framew, diagonal
         case barType = "bartype"
     }
 }
@@ -102,6 +101,8 @@ enum WaybillRenderer {
     private static let ciContext = CIContext(options: nil)
     private static let dpi: CGFloat = 300
     private static let mmPerInch: CGFloat = 25.4
+    /// 单行字段：姓名/电话/大头笔，超宽不能折行，只能缩字号 + 尾部省略
+    private static let singleLineFields: Set<String> = ["SHXM", "FHXM", "SHDH", "FHDH", "DTB1", "DTB2"]
 
     static func loadTemplate(key: String) -> WaybillTemplate? {
         if let cached = cache[key] { return cached }
@@ -203,46 +204,17 @@ enum WaybillRenderer {
             cg.fill(CGRect(x: 0, y: 0, width: w, height: h))
             UIColor.black.setStroke()
 
-            // 电话紧跟姓名：先量姓名实际渲染宽度，算出电话起点（姓名长则电话后移）
-            var followX: [String: CGFloat] = [:]
-            for el in tpl.elements where el.kind == "text" {
-                guard let df = el.datafield, df == "SHXM" || df == "FHXM" else { continue }
-                followX[df] = CGFloat(el.left ?? 0) + textWidth(el, ctx: ctxMap) + 16
-            }
-
             for el in tpl.elements {
-                var xo: CGFloat?
-                if el.datafield == "SHDH" { xo = followX["SHXM"] }
-                if el.datafield == "FHDH" { xo = followX["FHXM"] }
-                drawElement(el, cg: cg, ctx: ctxMap, pageW: w, pageH: h, xOverride: xo)
+                drawElement(el, cg: cg, ctx: ctxMap, pageW: w, pageH: h)
             }
         }
     }
 
-    /// 量一段文本在模板字号下的实际宽度（像素），用于电话跟随姓名
-    private static func textWidth(_ el: WaybillElement, ctx: [String: String]) -> CGFloat {
-        let text = resolveText(el, ctx: ctx)
-        if text.isEmpty { return 0 }
-        let px = CGFloat(el.font?.size ?? 12) * dpi / 72
-        let weight: UIFont.Weight = (el.font?.bold ?? false) ? .bold : .regular
-        let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: px, weight: weight)]
-        return ceil((text as NSString).size(withAttributes: attrs).width)
-    }
-
-    private static func drawElement(_ el: WaybillElement, cg: CGContext, ctx: [String: String], pageW: CGFloat, pageH: CGFloat, xOverride: CGFloat? = nil) {
-        var x = CGFloat(el.left ?? 0)
-        if let xo = xOverride { x = xo }
+    private static func drawElement(_ el: WaybillElement, cg: CGContext, ctx: [String: String], pageW: CGFloat, pageH: CGFloat) {
+        let x = CGFloat(el.left ?? 0)
         let y = CGFloat(el.top ?? 0)
-        var w = CGFloat(el.w ?? 0)
+        let w = CGFloat(el.w ?? 0)
         let h = CGFloat(el.h ?? 0)
-        // 电话可向右铺到页边，不因模板的固定宽度而挤成省略号
-        if el.datafield == "SHDH" {
-            w = max(w, pageW - 43 - x)
-        }
-        if el.datafield == "FHDH" {
-            // 寄件区右边有竖分隔线和竖条码，右界收在 690
-            w = max(w, 690 - x)
-        }
         if x >= pageW || y >= pageH { return }
         if el.kind != "line" && (w <= 0 || h <= 0) { return }
 
@@ -250,25 +222,44 @@ enum WaybillRenderer {
         case "text":
             let text = resolveText(el, ctx: ctx)
             if text.isEmpty { return }
-            var sizePt = CGFloat(el.font?.size ?? 12)
-            if el.datafield == "SHDZ" && text.count > 70 { sizePt *= 0.75 }
-            let px0 = sizePt * dpi / 72
+            let px0 = CGFloat(el.font?.size ?? 12) * dpi / 72
             let weight: UIFont.Weight = (el.font?.bold ?? false) ? .bold : .regular
             var font = UIFont.systemFont(ofSize: px0, weight: weight)
-            // 电话与姓名同字号，只有可用宽度确实放不下时才缩
-            if el.datafield == "SHDH" || el.datafield == "FHDH" || el.datafield == "DTB1" || el.datafield == "DTB2" {
-                let tw = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-                if tw > w, tw > 0 {
-                    font = UIFont.systemFont(ofSize: max(6, px0 * w / tw), weight: weight)
-                }
-            }
             let para = NSMutableParagraphStyle()
             if el.halign == "haCenter" { para.alignment = .center }
             else if el.halign == "haRight" { para.alignment = .right }
-            para.lineBreakMode = .byCharWrapping
-            let attrs: [NSAttributedString.Key: Any] = [
+            let singleLine = Self.singleLineFields.contains(el.datafield ?? "")
+            para.lineBreakMode = singleLine ? .byTruncatingTail : .byCharWrapping
+            var attrs: [NSAttributedString.Key: Any] = [
                 .font: font, .foregroundColor: UIColor.black, .paragraphStyle: para
             ]
+
+            if singleLine {
+                let tw = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+                if tw > w, tw > 0 {
+                    font = UIFont.systemFont(ofSize: max(6, px0 * w / tw), weight: weight)
+                    attrs[.font] = font
+                }
+            } else {
+                // 多行字段（收/寄地址、内件）按总高兜底：排出来超过框高就按比例缩字号，
+                // 长地址不会被硬裁掉半行。竖排 270° 的宽高是互换的，不参与这套算法
+                if (el.rotation ?? 0) != 270 {
+                    var fitFont = font
+                    for _ in 0..<3 {
+                        let probe: [NSAttributedString.Key: Any] = [.font: fitFont, .paragraphStyle: para]
+                        let bound = (text as NSString).boundingRect(
+                            with: CGSize(width: max(w, 1), height: .greatestFiniteMagnitude),
+                            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: probe, context: nil)
+                        // 只超出 2% 以内不缩，避免 12pt 单号这类刚好贴边的元素被无意义缩小
+                        if bound.height <= h * 1.02 || fitFont.pointSize <= 6 { break }
+                        fitFont = UIFont.systemFont(ofSize: max(6, fitFont.pointSize * h / bound.height), weight: weight)
+                    }
+                    if fitFont.pointSize != font.pointSize {
+                        font = fitFont
+                        attrs[.font] = font
+                    }
+                }
+            }
             let rect = CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
 
             if (el.rotation ?? 0) == 270 {
@@ -358,23 +349,6 @@ enum WaybillRenderer {
         let scaled = output.transformed(by: CGAffineTransform(scaleX: upscale, y: upscale))
         guard let cg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
         return UIImage(cgImage: cg)
-    }
-
-    private static func rotateImage(_ image: UIImage, degrees: CGFloat) -> UIImage {
-        let radians = degrees * .pi / 180
-        let rotatedSize = CGRect(origin: .zero, size: image.size)
-            .applying(CGAffineTransform(rotationAngle: radians)).size
-        let size = CGSize(width: abs(rotatedSize.width), height: abs(rotatedSize.height))
-        let fmt = UIGraphicsImageRendererFormat()
-        fmt.scale = 1
-        fmt.opaque = true
-        return UIGraphicsImageRenderer(size: size, format: fmt).image { c in
-            let cg = c.cgContext
-            cg.translateBy(x: size.width / 2, y: size.height / 2)
-            cg.rotate(by: radians)
-            image.draw(in: CGRect(x: -image.size.width / 2, y: -image.size.height / 2,
-                                  width: image.size.width, height: image.size.height))
-        }
     }
 
     // MARK: PDF（76×130mm 单页，可直接打印）
