@@ -529,14 +529,11 @@ struct WaybillGeneratorView: View {
 
     private var pendingBar: some View {
         HStack(spacing: 8) {
-            Text("已选 \(selectedPending.count) 个")
-                .font(.footnote)
-                .foregroundColor(.primary)
-            Spacer()
             barButton(title: batchRunning ? "正在生成 \(batchDone)/\(batchTotal)" : "生成选中（\(selectedPending.count)）",
                       enabled: generateEnabled) {
                 batchGenerate()
             }
+            Spacer(minLength: 8)
             barButton(title: "删除选中（\(selectedPending.count)）",
                       enabled: !selectedPending.isEmpty && !batchRunning,
                       danger: true) {
