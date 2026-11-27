@@ -242,7 +242,7 @@ enum WaybillRenderer {
                 cg.translateBy(x: x + w / 2, y: y + h / 2)
                 cg.rotate(by: .pi / 2)
                 (text as NSString).draw(
-                    in: CGRect(x: -h / 2, y: -w / 2, width: max(h, 1), height: max(w, 1)),
+                    with: CGRect(x: -h / 2, y: -w / 2, width: max(h, 1), height: max(w, 1)),
                     options: [.usesLineFragmentOrigin, .usesFontLeading],
                     attributes: attrs, context: nil)
                 cg.restoreGState()
