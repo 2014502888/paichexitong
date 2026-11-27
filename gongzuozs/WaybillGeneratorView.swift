@@ -914,10 +914,6 @@ struct ReceiverEditorView: View {
                                     .allowsHitTesting(false)
                             }
                         }
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(Color.primary, lineWidth: 1)
-                        )
 
                         // 删除 / 粘贴：输入框外面单独一行，左删除、右粘贴，中间留空（与外网查询一致）
                         // 不用 Button：Form 的 Section 会把整块当一行 cell 抢走按钮点击，
@@ -1531,10 +1527,6 @@ struct RecognizeSheet: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(Color.primary, lineWidth: 1)
-                    )
                 }
                 if !results.isEmpty {
                     Section(header: Text("识别结果（\(results.count) 条）")) {
