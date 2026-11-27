@@ -2,12 +2,12 @@ import Foundation
 import CryptoKit
 import Combine
 
-// MARK: - 单号生成：数据模型、持久化、邮政取号（旧 EIS 接口）
+// MARK: - 单号生成：数据模型、持久化、邮政取号（EIS / AMP 两套接口）
 
 enum WaybillProduct: String, CaseIterable, Codable, Identifiable {
     case parcel      // 快递包裹，单号 9 开头，base_product_no = 2
     case standard    // 标准快递，单号 1 开头，base_product_no = 1
-    case ecommerce   // 电商标快，单号 8 开头，走 AMP 新接口（加密未接入，先占位）
+    case ecommerce   // 电商标快，单号 8 开头，走 AMP 新接口（SM4 加密）
 
     var id: String { rawValue }
 
@@ -35,7 +35,7 @@ enum WaybillProduct: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// 旧接口 base_product_no；电商标快走新接口，暂不支持
+    /// 旧 EIS 接口的 base_product_no；电商标快走 AMP，这条为 nil
     var baseProductNo: String? {
         switch self {
         case .parcel: return "2"
@@ -44,7 +44,15 @@ enum WaybillProduct: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    var autoTakeEnabled: Bool { baseProductNo != nil }
+    /// AMP 新接口的 bizProductNo，实测 10 = 电商标快
+    var ampBizProductNo: Int? {
+        switch self {
+        case .ecommerce: return 10
+        case .parcel, .standard: return nil
+        }
+    }
+
+    var autoTakeEnabled: Bool { baseProductNo != nil || ampBizProductNo != nil }
 }
 
 struct SenderProfile: Codable, Equatable {
@@ -257,11 +265,17 @@ enum PostalWaybillService {
     }
 
     static func take(product: WaybillProduct, sender: SenderProfile, receiver: ReceiverEntry) async throws -> WaybillTakeResult {
-        guard let productNo = product.baseProductNo else {
-            throw WaybillError.message("电商标快走邮政新接口（参数加密），当前版本暂不支持自动取号")
-        }
         guard sender.isValid else { throw WaybillError.message("请先完善寄件人信息") }
         guard receiver.isReadyToTake else { throw WaybillError.message("收件人姓名、手机、省市区、地址不能为空") }
+
+        // 电商标快（8 开头）走 AMP 加密接口，其余走 EIS 明文接口
+        if let bizProductNo = product.ampBizProductNo {
+            return try await AmpWaybillService.take(
+                bizProductNo: bizProductNo, sender: sender, receiver: receiver)
+        }
+        guard let productNo = product.baseProductNo else {
+            throw WaybillError.message("该产品暂不支持自动取号")
+        }
 
         let serialNo = makeSerialNo()
         let json = makeLogisticsInterface(serialNo: serialNo, sender: sender, receiver: receiver, productNo: productNo)

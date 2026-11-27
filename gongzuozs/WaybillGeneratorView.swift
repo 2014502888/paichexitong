@@ -91,7 +91,7 @@ struct WaybillGeneratorView: View {
         Array(store.receivers.filter { $0.waybillNo.isEmpty }.reversed())
     }
 
-    /// 是否可以生成：信息不全或电商标快（暂不支持取号）都不行
+    /// 是否可以生成：只看信息是否齐全（三种产品现在都能取号）
     private func canBatchTake(_ receiver: ReceiverEntry) -> Bool {
         receiver.isReadyToTake && receiver.product.autoTakeEnabled
     }
@@ -727,7 +727,7 @@ struct WaybillGeneratorView: View {
 
     private func takeWaybill(_ receiver: ReceiverEntry) {
         guard receiver.product.autoTakeEnabled else {
-            alertText = "电商标快（8 开头）走邮政新接口，参数是加密的，这一版还不能自动取号。可以先选快递包裹或标准快递。"
+            alertText = "该产品暂不支持自动取号"
             showAlert = true
             return
         }
