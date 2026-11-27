@@ -116,7 +116,8 @@ struct SenderProfile: Codable, Equatable {
             return tail
         }
         if !tail.isEmpty { parts.append(tail) }
-        return parts.joined(separator: " ")
+        // 省市区和详细地址直接连起来，中间不留空格，面单一行能多放两个字
+        return parts.joined()
     }
 
     var isValid: Bool {
@@ -152,7 +153,8 @@ struct ReceiverEntry: Codable, Identifiable, Equatable {
             return tail
         }
         if !tail.isEmpty { parts.append(tail) }
-        return parts.joined(separator: " ")
+        // 省市区和详细地址直接连起来，中间不留空格，面单一行能多放两个字
+        return parts.joined()
     }
 
     /// 面单/导出显示用：有分机尾数时拼成「主号转尾数」

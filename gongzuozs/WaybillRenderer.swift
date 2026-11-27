@@ -276,11 +276,10 @@ enum WaybillRenderer {
                                       width: max(rect.height, 1), height: max(rect.width, 1)))
                 cg.restoreGState()
             } else {
-                // 按元素区域填满，不再限制 1.5 倍，否则条码又窄又矮
-                let scale = min(rect.width / image.size.width, rect.height / image.size.height)
-                let nw = max(1, image.size.width * scale)
-                let nh = max(1, image.size.height * scale)
-                image.draw(in: CGRect(x: x + (rect.width - nw) / 2, y: y + (rect.height - nh) / 2, width: nw, height: nh))
+                // 条码按框铺满：横向按框宽、纵向按框高。
+                // 条码只认横向的模块宽度，纵向拉多高都不影响识别；
+                // 用等比缩放（min）会留白，看着短一截，所以两个方向各拉各的。
+                image.draw(in: rect)
             }
 
         case "line":

@@ -56,7 +56,7 @@
    "font": {
     "name": "黑体",
     "size": 12.030075187969924,
-    "bold": false
+    "bold": true
    },
    "halign": "haCenter",
    "valign": "",
@@ -191,8 +191,8 @@
    "left_mm": 14.8167,
    "top": 499.0,
    "top_mm": 42.2487,
-   "w": 515.0,
-   "w_mm": 43.6033,
+   "w": 705.0,
+   "w_mm": 59.6659,
    "h": 221.0,
    "h_mm": 18.7113,
    "text": "收件地址",
@@ -200,7 +200,7 @@
    "font": {
     "name": "黑体",
     "size": 10.5,
-    "bold": false
+    "bold": true
    },
    "halign": "",
    "valign": "",
