@@ -658,7 +658,7 @@ struct WaybillGeneratorView: View {
         let receiver = printQueue.removeFirst()
         let record = makeRecord(receiver)
 
-        guard let image = WaybillRenderer.renderImage(record),
+        guard let image = WaybillRenderer.renderImage(record, index: printDone + 1, total: printTotal, renderDpi: 203),
               let png = image.pngData(),
               let url = URL(string: "http://\(printerHost.trimmingCharacters(in: .whitespaces))/print") else {
             printDone += 1
@@ -1515,7 +1515,7 @@ struct WaybillPreviewView: View {
             pdfData = nil
             return
         }
-        pdfData = WaybillRenderer.renderPDF(rec)
+        pdfData = WaybillRenderer.renderPDF(rec, index: current + 1, total: records.count)
     }
 
     private func go(_ delta: Int) {
@@ -1533,7 +1533,7 @@ struct WaybillPreviewView: View {
 
     private func shareImage() {
         guard let rec = record,
-              let image = WaybillRenderer.renderImage(rec),
+              let image = WaybillRenderer.renderImage(rec, index: current + 1, total: records.count),
               let data = image.pngData() else { return }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("面单_\(rec.product.title)_\(rec.waybillNo).png")
@@ -1721,17 +1721,28 @@ struct WaybillSettingsView: View {
                     } label: {
                         HStack {
                             Text("导出 Windows 打印助手")
-                                .foregroundColor(.primary)
+                                .foregroundColor(.blue)
                             Spacer()
-                            Text("exe")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
                         }
                     }
                 } header: {
                     Text("打印助手程序").foregroundColor(.primary)
                 } footer: {
                     Text("发到 Windows 电脑上双击运行，窗口里会直接显示这台电脑的地址。Win10/11 自带运行环境，不用另装。")
+                        .foregroundColor(.secondary)
+                }
+                .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+                Section {
+                    HStack {
+                        Text("蓝牙打印机").foregroundColor(.primary)
+                        Spacer()
+                        Text("暂未接入").font(.caption).foregroundColor(.secondary)
+                    }
+                } header: {
+                    Text("蓝牙打印").foregroundColor(.primary)
+                } footer: {
+                    Text("后续支持手机直连蓝牙标签机直接出纸，不经过电脑。接口先留在这里。")
                         .foregroundColor(.secondary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))

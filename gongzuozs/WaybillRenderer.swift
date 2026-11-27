@@ -70,7 +70,6 @@ enum WaybillRenderer {
 
     private static var cache: [String: WaybillTemplate] = [:]
     private static let ciContext = CIContext(options: nil)
-    private static let dpi: CGFloat = 300
     private static let mmPerInch: CGFloat = 25.4
     /// 单行字段：姓名/电话/大头笔，超宽不能折行，只能缩字号 + 尾部省略
     private static let singleLineFields: Set<String> = ["SHXM", "FHXM", "SHDH", "FHDH", "DTB1", "DTB2"]
@@ -88,7 +87,7 @@ enum WaybillRenderer {
 
     // MARK: 字段上下文
 
-    static func context(for record: WaybillRecord) -> [String: String] {
+    static func context(for record: WaybillRecord, index: Int = 1, total: Int = 1) -> [String: String] {
         let now = Date()
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
@@ -122,8 +121,8 @@ enum WaybillRenderer {
             "order_sn": "",
             "Date": df.string(from: now),
             "Time": tf.string(from: now),
-            "Line": "1",
-            "总页数": "1"
+            "Line": "\(index)",
+            "总页数": "\(total)"
         ]
     }
 
@@ -160,16 +159,16 @@ enum WaybillRenderer {
         return t
     }
 
-    // MARK: 预览图（300dpi 位图）
+    // MARK: 预览图（默认 300dpi；打印时传 renderDpi 203，直接按打印机原生分辨率出图）
 
-    static func renderImage(_ record: WaybillRecord) -> UIImage? {
+    static func renderImage(_ record: WaybillRecord, index: Int = 1, total: Int = 1, renderDpi: CGFloat = 300) -> UIImage? {
         guard let tpl = loadTemplate(key: record.product.templateKey) else { return nil }
-        let w = CGFloat(tpl.paperWMm) * dpi / mmPerInch
-        let h = CGFloat(tpl.paperHMm) * dpi / mmPerInch
+        let w = CGFloat(tpl.paperWMm) * renderDpi / mmPerInch
+        let h = CGFloat(tpl.paperHMm) * renderDpi / mmPerInch
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1
         fmt.opaque = true
-        let ctxMap = context(for: record)
+        let ctxMap = context(for: record, index: index, total: total)
 
         return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { rendererCtx in
             let cg = rendererCtx.cgContext
@@ -178,12 +177,12 @@ enum WaybillRenderer {
             UIColor.black.setStroke()
 
             for el in tpl.elements {
-                drawElement(el, cg: cg, ctx: ctxMap, pageW: w, pageH: h)
+                drawElement(el, cg: cg, ctx: ctxMap, pageW: w, pageH: h, renderDpi: renderDpi)
             }
         }
     }
 
-    private static func drawElement(_ el: WaybillElement, cg: CGContext, ctx: [String: String], pageW: CGFloat, pageH: CGFloat) {
+    private static func drawElement(_ el: WaybillElement, cg: CGContext, ctx: [String: String], pageW: CGFloat, pageH: CGFloat, renderDpi: CGFloat) {
         let x = CGFloat(el.left ?? 0)
         let y = CGFloat(el.top ?? 0)
         let w = CGFloat(el.w ?? 0)
@@ -195,7 +194,7 @@ enum WaybillRenderer {
         case "text":
             let text = resolveText(el, ctx: ctx)
             if text.isEmpty { return }
-            let px0 = CGFloat(el.font?.size ?? 12) * dpi / 72
+            let px0 = CGFloat(el.font?.size ?? 12) * renderDpi / 72
             let weight: UIFont.Weight = (el.font?.bold ?? false) ? .bold : .regular
             var font = UIFont.systemFont(ofSize: px0, weight: weight)
             let para = NSMutableParagraphStyle()
@@ -267,6 +266,8 @@ enum WaybillRenderer {
             guard let field = el.field, let key = fieldKey(field), let value = ctx[key], !value.isEmpty else { return }
             guard let image = barcodeImage(value, targetWidth: max(w, h)) else { return }
             let rect = CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
+            // 条码是纯黑白模块，贴图用最近邻：插值会把黑条边缘糊成灰，热敏二值化后宽窄不均
+            cg.interpolationQuality = .none
             if (el.rotation ?? 0) == 270 {
                 // 竖排条码：同样整块顺时针转 90°，按框的实际比例铺满
                 cg.saveGState()
@@ -281,6 +282,7 @@ enum WaybillRenderer {
                 // 用等比缩放（min）会留白，看着短一截，所以两个方向各拉各的。
                 image.draw(in: rect)
             }
+            cg.interpolationQuality = .default
 
         case "line":
             cg.setStrokeColor(UIColor.black.cgColor)
@@ -317,7 +319,7 @@ enum WaybillRenderer {
         filter.setValue(4.0, forKey: "inputQuietSpace")
         guard let output = filter.outputImage else { return nil }
         // 先按目标宽度放大位图再绘制，放大时不糊
-        let upscale = max(1, min(6, targetWidth / max(output.extent.width, 1)))
+        let upscale = max(1, floor(min(6, targetWidth / max(output.extent.width, 1))))
         let scaled = output.transformed(by: CGAffineTransform(scaleX: upscale, y: upscale))
         guard let cg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
         return UIImage(cgImage: cg)
@@ -325,9 +327,9 @@ enum WaybillRenderer {
 
     // MARK: PDF（76×130mm 单页，可直接打印）
 
-    static func renderPDF(_ record: WaybillRecord) -> Data? {
+    static func renderPDF(_ record: WaybillRecord, index: Int = 1, total: Int = 1) -> Data? {
         guard let tpl = loadTemplate(key: record.product.templateKey),
-              let image = renderImage(record) else { return nil }
+              let image = renderImage(record, index: index, total: total) else { return nil }
         let page = CGRect(x: 0, y: 0,
                           width: CGFloat(tpl.paperWMm) * 72 / mmPerInch,
                           height: CGFloat(tpl.paperHMm) * 72 / mmPerInch)
