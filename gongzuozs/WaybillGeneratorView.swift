@@ -51,7 +51,7 @@ struct WaybillGeneratorView: View {
 
     // 已生成区默认只显示 3 条
     @State private var showAllGenerated = false
-    // 待生成区默认只显示 5 条
+    // 待生成区默认只显示 3 条
     @State private var showAllPending = false
 
     private enum GeneratorSheet: Identifiable {
@@ -88,10 +88,10 @@ struct WaybillGeneratorView: View {
         return Array(generatedReceivers.prefix(3))
     }
 
-    /// 待生成默认只显示 5 条，批量生成/勾选时全展开
+    /// 待生成默认只显示 3 条，批量生成/勾选时全展开
     private var visiblePending: [ReceiverEntry] {
         if pendingSelecting || showAllPending { return pendingReceivers }
-        return Array(pendingReceivers.prefix(5))
+        return Array(pendingReceivers.prefix(3))
     }
 
     var body: some View {
@@ -188,15 +188,12 @@ struct WaybillGeneratorView: View {
                 let ids = offsets.map { items[$0].id }
                 store.receivers.removeAll { ids.contains($0.id) }
             }
-            if !pendingSelecting && !showAllPending && pendingReceivers.count > 5 {
-                Button("展开全部（共 \(pendingReceivers.count) 条）") {
-                    showAllPending = true
-                }
-                .font(.caption)
-            }
         } header: {
-            HStack(spacing: 12) {
-                Text("待生成（\(pendingReceivers.count)）")
+            HStack(spacing: 10) {
+                Text("待生成（\(pendingReceivers.count)个）")
+                    .font(.headline)
+                    .foregroundColor(.primary)
+                    .textCase(nil)
                 Spacer()
                 if pendingSelecting {
                     Button("全选") {
@@ -210,6 +207,12 @@ struct WaybillGeneratorView: View {
                     .font(.caption)
                     .disabled(batchRunning)
                 } else {
+                    if pendingReceivers.count > 3 {
+                        Button(showAllPending ? "折叠" : "展开") {
+                            showAllPending.toggle()
+                        }
+                        .font(.caption)
+                    }
                     Button("批量生成") {
                         pendingSelecting = true
                         selectedPending = []
@@ -322,15 +325,12 @@ struct WaybillGeneratorView: View {
             ForEach(visibleGenerated) { receiver in
                 generatedRow(receiver)
             }
-            if !generatedSelecting && !showAllGenerated && generatedReceivers.count > 3 {
-                Button("展开全部（共 \(generatedReceivers.count) 条）") {
-                    showAllGenerated = true
-                }
-                .font(.caption)
-            }
         } header: {
-            HStack(spacing: 12) {
-                Text("已生成（\(generatedReceivers.count)）")
+            HStack(spacing: 10) {
+                Text("已生成（\(generatedReceivers.count)个）")
+                    .font(.headline)
+                    .foregroundColor(.primary)
+                    .textCase(nil)
                 Spacer()
                 if generatedSelecting {
                     Button("全选") {
@@ -344,6 +344,12 @@ struct WaybillGeneratorView: View {
                     }
                     .font(.caption)
                 } else {
+                    if generatedReceivers.count > 3 {
+                        Button(showAllGenerated ? "折叠" : "展开") {
+                            showAllGenerated.toggle()
+                        }
+                        .font(.caption)
+                    }
                     Button("批量") {
                         generatedSelecting = true
                         selectedGenerated = []
@@ -1321,9 +1327,6 @@ struct WaybillSettingsView: View {
                                 .onTapGesture { activeAlert = .clearSender }
                         }
                     }
-                } header: {
-                    Text("寄件人").foregroundColor(.primary)
-                } footer: {
                     if isEditing {
                         Text("清空只清姓名、手机、省市区和详细地址，不影响下面的邮政接口。开启「寄件人信息加密」后，打出来的面单上寄件人姓名只留姓、手机只留后四位、详细地址只留前六个字，App 里显示和取号接口仍是完整信息。")
                             .font(.footnote)
@@ -1332,9 +1335,13 @@ struct WaybillSettingsView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color(UIColor.tertiarySystemBackground))
+                                    .fill(infoCardColor)
                             )
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
+                } header: {
+                    Text("寄件人").foregroundColor(.primary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
@@ -1364,9 +1371,6 @@ struct WaybillSettingsView: View {
                                 .onTapGesture { activeAlert = .restorePostal }
                         }
                     }
-                } header: {
-                    Text("邮政接口").foregroundColor(.primary)
-                } footer: {
                     if isEditing {
                         Text("只影响取号用的网点参数，点「还原默认参数」恢复内置正式网点。")
                             .font(.footnote)
@@ -1375,9 +1379,13 @@ struct WaybillSettingsView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color(UIColor.tertiarySystemBackground))
+                                    .fill(infoCardColor)
                             )
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
+                } header: {
+                    Text("邮政接口").foregroundColor(.primary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))
             }
@@ -1433,6 +1441,15 @@ struct WaybillSettingsView: View {
 
     private func commit() {
         if sender != draft { sender = draft }
+    }
+
+    /// 说明卡片底色：浅色纯白、深色深灰，跟分组背景分得开
+    private var infoCardColor: Color {
+        Color(UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.tertiarySystemBackground
+                : UIColor.secondarySystemGroupedBackground
+        })
     }
 
     /// 编辑态的行：标题在左、输入框在右，跟非编辑态的信息行一一对应，省市区保持下拉

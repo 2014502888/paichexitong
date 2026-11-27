@@ -202,17 +202,47 @@ enum WaybillRenderer {
             UIColor.white.setFill()
             cg.fill(CGRect(x: 0, y: 0, width: w, height: h))
             UIColor.black.setStroke()
+
+            // 电话紧跟姓名：先量姓名实际渲染宽度，算出电话起点（姓名长则电话后移）
+            var followX: [String: CGFloat] = [:]
+            for el in tpl.elements where el.kind == "text" {
+                guard let df = el.datafield, df == "SHXM" || df == "FHXM" else { continue }
+                followX[df] = CGFloat(el.left ?? 0) + textWidth(el, ctx: ctxMap) + 16
+            }
+
             for el in tpl.elements {
-                drawElement(el, cg: cg, ctx: ctxMap, pageW: w, pageH: h)
+                var xo: CGFloat?
+                if el.datafield == "SHDH" { xo = followX["SHXM"] }
+                if el.datafield == "FHDH" { xo = followX["FHXM"] }
+                drawElement(el, cg: cg, ctx: ctxMap, pageW: w, pageH: h, xOverride: xo)
             }
         }
     }
 
-    private static func drawElement(_ el: WaybillElement, cg: CGContext, ctx: [String: String], pageW: CGFloat, pageH: CGFloat) {
-        let x = CGFloat(el.left ?? 0)
+    /// 量一段文本在模板字号下的实际宽度（像素），用于电话跟随姓名
+    private static func textWidth(_ el: WaybillElement, ctx: [String: String]) -> CGFloat {
+        let text = resolveText(el, ctx: ctx)
+        if text.isEmpty { return 0 }
+        let px = CGFloat(el.font?.size ?? 12) * dpi / 72
+        let weight: UIFont.Weight = (el.font?.bold ?? false) ? .bold : .regular
+        let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: px, weight: weight)]
+        return ceil((text as NSString).size(withAttributes: attrs).width)
+    }
+
+    private static func drawElement(_ el: WaybillElement, cg: CGContext, ctx: [String: String], pageW: CGFloat, pageH: CGFloat, xOverride: CGFloat? = nil) {
+        var x = CGFloat(el.left ?? 0)
+        if let xo = xOverride { x = xo }
         let y = CGFloat(el.top ?? 0)
-        let w = CGFloat(el.w ?? 0)
+        var w = CGFloat(el.w ?? 0)
         let h = CGFloat(el.h ?? 0)
+        // 电话可向右铺到页边，不因模板的固定宽度而挤成省略号
+        if el.datafield == "SHDH" {
+            w = max(w, pageW - 43 - x)
+        }
+        if el.datafield == "FHDH" {
+            // 寄件区右边有竖分隔线和竖条码，右界收在 690
+            w = max(w, 690 - x)
+        }
         if x >= pageW || y >= pageH { return }
         if el.kind != "line" && (w <= 0 || h <= 0) { return }
 
@@ -222,11 +252,16 @@ enum WaybillRenderer {
             if text.isEmpty { return }
             var sizePt = CGFloat(el.font?.size ?? 12)
             if el.datafield == "SHDZ" && text.count > 70 { sizePt *= 0.75 }
-            // 手机号带「转分机尾数」时变长，缩字号避免溢出
-            if el.datafield == "SHDH" && text.count > 11 { sizePt *= 0.72 }
-            let px = sizePt * dpi / 72
+            let px0 = sizePt * dpi / 72
             let weight: UIFont.Weight = (el.font?.bold ?? false) ? .bold : .regular
-            let font = UIFont.systemFont(ofSize: px, weight: weight)
+            var font = UIFont.systemFont(ofSize: px0, weight: weight)
+            // 电话与姓名同字号，只有可用宽度确实放不下时才缩
+            if el.datafield == "SHDH" || el.datafield == "FHDH" || el.datafield == "DTB1" || el.datafield == "DTB2" {
+                let tw = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+                if tw > w, tw > 0 {
+                    font = UIFont.systemFont(ofSize: max(6, px0 * w / tw), weight: weight)
+                }
+            }
             let para = NSMutableParagraphStyle()
             if el.halign == "haCenter" { para.alignment = .center }
             else if el.halign == "haRight" { para.alignment = .right }
