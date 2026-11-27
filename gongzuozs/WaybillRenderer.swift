@@ -183,10 +183,14 @@ enum WaybillRenderer {
     }
 
     private static func drawElement(_ el: WaybillElement, cg: CGContext, ctx: [String: String], pageW: CGFloat, pageH: CGFloat, renderDpi: CGFloat) {
-        let x = CGFloat(el.left ?? 0)
-        let y = CGFloat(el.top ?? 0)
-        let w = CGFloat(el.w ?? 0)
-        let h = CGFloat(el.h ?? 0)
+        // 模板坐标是 300dpi 网格（898×1536）。低分辨率出图时坐标必须同比缩，
+        // 否则元素按原坐标画在更小的画布上，会整体往右下溢出被裁掉。
+        // 字号已经按 renderDpi 换算，框跟着缩同一比例，两者才对得上。
+        let s = renderDpi / 300.0
+        let x = CGFloat(el.left ?? 0) * s
+        let y = CGFloat(el.top ?? 0) * s
+        let w = CGFloat(el.w ?? 0) * s
+        let h = CGFloat(el.h ?? 0) * s
         if x >= pageW || y >= pageH { return }
         if el.kind != "line" && (w <= 0 || h <= 0) { return }
 
