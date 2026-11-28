@@ -162,6 +162,8 @@ enum WaybillRenderer {
     // MARK: 预览图（默认 300dpi；打印时传 renderDpi 203，直接按打印机原生分辨率出图）
 
     static func renderImage(_ record: WaybillRecord, index: Int = 1, total: Int = 1, renderDpi: CGFloat = 300) -> UIImage? {
+        // 内件模板位置改过之后，本机旧偏移先迁一次，保证预览和打印用的是同一套位置
+        WaybillLayoutStore.shared.migrateNeijianShiftIfNeeded()
         guard let tpl = loadTemplate(key: record.product.templateKey) else { return nil }
         let w = CGFloat(tpl.paperWMm) * renderDpi / mmPerInch
         let h = CGFloat(tpl.paperHMm) * renderDpi / mmPerInch

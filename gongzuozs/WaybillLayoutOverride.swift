@@ -25,9 +25,11 @@ final class WaybillLayoutStore {
 
     static let shared = WaybillLayoutStore()
 
-    /// 设置页和渲染器都按元素名取（Memo16 = 已验视，Memo46 = 内件）
+    /// 设置页和渲染器都按元素名取（Memo16 = 已验视，Memo46 = 内件，Memo60 = 打印时间，Memo59 = 第N/M）
     static let yanyanshiName = "Memo16"
     static let neijianName = "Memo46"
+    static let timeName = "Memo60"
+    static let pageName = "Memo59"
 
     private let key = "waybill.layout.override.v1"
     private(set) var map: [String: WaybillElementOverride] = [:]
@@ -62,6 +64,21 @@ final class WaybillLayoutStore {
     func clear(name: String) {
         map.removeValue(forKey: name)
         save()
+    }
+
+    /// 模板已经把「内件」整体左移 2mm（实测最佳位置）。
+    /// 旧版本机子上的 -2mm 偏移要抹掉，否则跟模板叠加成 -4mm 偏左。
+    /// 用标记只跑一次，之后用户自己再调到 -2 不会被清掉。
+    func migrateNeijianShiftIfNeeded() {
+        let flag = "waybill.layout.njShiftMigrated"
+        if UserDefaults.standard.bool(forKey: flag) { return }
+        UserDefaults.standard.set(true, forKey: flag)
+        guard var ov = map[Self.neijianName] else { return }
+        if abs(ov.dxMm + 2.0) < 0.001 && abs(ov.dyMm) < 0.001 {
+            ov.dxMm = 0
+            ov.dyMm = 0
+            set(ov, for: Self.neijianName)
+        }
     }
 
     private func save() {

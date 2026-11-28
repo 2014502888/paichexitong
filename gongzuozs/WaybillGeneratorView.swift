@@ -1726,7 +1726,7 @@ struct WaybillSettingsView: View {
                 Section {
                     NavigationLink(destination: WaybillLayoutSettingsView()) {
                         HStack {
-                            Text("已验视 / 内件的位置字号")
+                            Text("预览 · 点框拖位置")
                                 .foregroundColor(.primary)
                             Spacer()
                         }
@@ -1734,7 +1734,7 @@ struct WaybillSettingsView: View {
                 } header: {
                     Text("面单排版").foregroundColor(.primary)
                 } footer: {
-                    Text("调「已验视」的文字、字号、加粗和位置，以及「内件」的字号、加粗和位置。改完预览和打印立即生效，三个模板通用。")
+                    Text("上面一张面单预览，点「已验视」或「内件」的框就能拖动位置，字号和加粗在下面调。改完立即生效，三个模板通用。")
                         .foregroundColor(.secondary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))

@@ -3,19 +3,30 @@
  "paper_h_mm": 130.0,
  "elements": [
   {
-   "type": "shape",
-   "name": "Shape1",
-   "left": 11.81103125,
-   "left_mm": 1.0,
+   "type": "line",
+   "name": "LineTop",
+   "left": 11.811031,
+   "left_mm": 1.000,
    "top": 94.48825,
-   "top_mm": 8.001,
-   "w": 862.20528125,
-   "w_mm": 73.005,
-   "h": 1299.2134374999998,
-   "h_mm": 110.007,
-   "shape": "skRectangle",
-   "color": "",
-   "framew": 1.0
+   "top_mm": 7.997,
+   "w": 862.205281,
+   "w_mm": 72.971,
+   "h": 0.0,
+   "h_mm": 0.000,
+   "diagonal": true
+  },
+  {
+   "type": "line",
+   "name": "LineBottom",
+   "left": 11.811031,
+   "left_mm": 1.000,
+   "top": 1393.701687,
+   "top_mm": 117.952,
+   "w": 862.205281,
+   "w_mm": 72.971,
+   "h": 0.0,
+   "h_mm": 0.000,
+   "diagonal": true
   },
   {
    "type": "text",
@@ -79,8 +90,8 @@
   {
    "type": "text",
    "name": "Memo46",
-   "left": 175,
-   "left_mm": 14.817,
+   "left": 151.368,
+   "left_mm": 12.817,
    "top": 1053.2486875,
    "top_mm": 89.181,
    "w": 455,
@@ -301,6 +312,52 @@
   },
   {
    "type": "text",
+   "name": "MemoL3",
+   "left": 827.105,
+   "left_mm": 70.000,
+   "top": 479.0,
+   "top_mm": 40.538939,
+   "w": 47.244125,
+   "w_mm": 4.0,
+   "h": 240.0,
+   "h_mm": 20.311786,
+   "text": "8888888888881",
+   "datafield": "YDH",
+   "font": {
+    "name": "黑体",
+    "size": 7.0,
+    "bold": false
+   },
+   "halign": "haCenter",
+   "valign": "",
+   "rotation": 270,
+   "wordwrap": false
+  },
+  {
+   "type": "text",
+   "name": "MemoL4",
+   "left": 827.105,
+   "left_mm": 70.000,
+   "top": 800.0,
+   "top_mm": 67.705953,
+   "w": 47.244125,
+   "w_mm": 4.0,
+   "h": 240.0,
+   "h_mm": 20.311786,
+   "text": "8888888888881",
+   "datafield": "YDH",
+   "font": {
+    "name": "黑体",
+    "size": 7.0,
+    "bold": false
+   },
+   "halign": "haCenter",
+   "valign": "",
+   "rotation": 270,
+   "wordwrap": false
+  },
+  {
+   "type": "text",
    "name": "Memo1",
    "left": 555.78,
    "left_mm": 47.037018,
@@ -343,8 +400,8 @@
   {
    "type": "text",
    "name": "Memo60",
-   "left": 47.244125,
-   "left_mm": 4.0,
+   "left": 151.368,
+   "left_mm": 12.811,
    "top": 1411.76271875,
    "top_mm": 119.537,
    "w": 401.5750625,
@@ -420,6 +477,19 @@
    "w_mm": 0.0,
    "h": 673.2286439375,
    "h_mm": 57.004,
+   "diagonal": true
+  },
+  {
+   "type": "line",
+   "name": "Line3",
+   "left": 792.0,
+   "left_mm": 67.029,
+   "top": 499.0,
+   "top_mm": 42.232,
+   "w": 0.0,
+   "w_mm": 0.000,
+   "h": 222.161875,
+   "h_mm": 18.802,
    "diagonal": true
   },
   {
