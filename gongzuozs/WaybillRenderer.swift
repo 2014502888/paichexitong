@@ -45,11 +45,13 @@ struct WaybillElement: Decodable {
     let shape: String?
     let framew: Double?
     let diagonal: Bool?
+    /// 圆形徽标：黑底实心圆 + 白字，圆跟着字号一起变大（「收」用这个）
+    let badge: Bool?
 
     enum CodingKeys: String, CodingKey {
         case kind = "type"
         case name, left, top, w, h, text, datafield, font, halign, valign, rotation, wordwrap
-        case field, showtext, shape, framew, diagonal
+        case field, showtext, shape, framew, diagonal, badge
         case barType = "bartype"
     }
 }
@@ -245,6 +247,25 @@ enum WaybillRenderer {
             if text.isEmpty { return }
             let baseSize = CGFloat(ovr?.fontSize ?? el.font?.size ?? 12)
             let px0 = baseSize * renderDpi / 72
+
+            // 圆形徽标（「收」）：先铺一个黑实心圆，再用白字压在上面。
+            // 圆的直径按字号算，所以字号调多大，圆就跟着多大，不会被原来那个小框卡住。
+            if el.badge == true {
+                let r = max(8, px0 * 0.62)
+                let cx = x + w / 2
+                let cy = y + h / 2
+                cg.setFillColor(UIColor.black.cgColor)
+                cg.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+                let bfont = UIFont.systemFont(ofSize: px0, weight: .regular)
+                let battrs: [NSAttributedString.Key: Any] = [
+                    .font: bfont, .foregroundColor: UIColor.white
+                ]
+                let ts = (text as NSString).size(withAttributes: [.font: bfont])
+                (text as NSString).draw(at: CGPoint(x: cx - ts.width / 2, y: cy - ts.height / 2),
+                                        withAttributes: battrs)
+                return
+            }
+
             let isBold = ovr?.bold ?? (el.font?.bold ?? false)
             let weight: UIFont.Weight = isBold ? .bold : .regular
             var font = UIFont.systemFont(ofSize: px0, weight: weight)

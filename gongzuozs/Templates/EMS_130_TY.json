@@ -533,21 +533,7 @@
    "zoom": 1.0,
    "text": "989271196315"
   },
-  {
-   "type": "shape",
-   "name": "Shape4",
-   "left": 75.9,
-   "left_mm": 6.423602,
-   "top": 410.9,
-   "top_mm": 34.77547,
-   "w": 59.06,
-   "w_mm": 4.998392,
-   "h": 59.06,
-   "h_mm": 4.998392,
-   "shape": "skEllipse",
-   "color": "0",
-   "framew": 2.0
-  },
+
   {
    "type": "text",
    "name": "MemoL1",
@@ -574,6 +560,7 @@
   {
    "type": "text",
    "name": "Memo4",
+   "badge": true,
    "left": 80.0,
    "left_mm": 6.770595,
    "top": 412.9,

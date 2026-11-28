@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// 面单排版：上面一张整面单预览，当前在调哪一块，就用蓝色虚框标在它身上。
-/// 用方向键移动（一次 0.5mm），字号、加粗在下面调，恢复默认只恢复当前选中的那块。
-/// 十二块可选：已验视、内件、时间、页码、产品名、大单号、右下条码、右下单号、左单号1/2、右单号1/2。
+/// 面单排版：上面一张整面单预览，点图上任意位置就跳到那一块，蓝色虚框标出来。
+/// 选择器按面单从上到下排；位置用方向键微调（一次 0.5mm），字号、加粗在下面调。
+/// 自定义文字也进同一个选择器，添加时先弹编辑页，保存后才出现。
 struct WaybillLayoutSettingsView: View {
 
     /// 一个可调元素：模板名 + 显示名 + 模板原值（恢复默认的落点）
@@ -16,34 +16,54 @@ struct WaybillLayoutSettingsView: View {
         let defaultBold: Bool
         /// 条码没有字号和加粗，只有位置
         let hasFont: Bool
+        /// 是否显示加粗开关（「收」是黑底白字圆徽标，加粗没意义）
+        let canBold: Bool
         /// 竖排单号可以翻转方向
         let canFlip: Bool
-        /// 跟着一起动的元素（比如「收」字外头那个圆圈）
+        /// 跟着一起动的元素（历史遗留，现在「收」已经是单个徽标，基本不用）
         let linked: [String]
 
         init(name: String, title: String, defaultText: String? = nil,
              defaultSize: Double = 12.0, defaultBold: Bool = false,
-             hasFont: Bool = true, canFlip: Bool = false, linked: [String] = []) {
+             hasFont: Bool = true, canBold: Bool = true, canFlip: Bool = false, linked: [String] = []) {
             self.name = name
             self.title = title
             self.defaultText = defaultText
             self.defaultSize = defaultSize
             self.defaultBold = defaultBold
             self.hasFont = hasFont
+            self.canBold = canBold
             self.canFlip = canFlip
             self.linked = linked
         }
     }
 
+    /// 顺序就是面单上从上到下的顺序，选择器直接照这个排。
     private let targets: [Editable] = [
+        Editable(name: WaybillLayoutStore.productName, title: "产品名",
+                 defaultSize: 12.03),
+        Editable(name: WaybillLayoutStore.topBarCodeName, title: "大条码",
+                 hasFont: false),
+        Editable(name: WaybillLayoutStore.bigNoName, title: "大单号",
+                 defaultSize: 12.03, defaultBold: true),
+        Editable(name: WaybillLayoutStore.sorterName, title: "分拣码",
+                 defaultSize: 17.5, defaultBold: true),
         Editable(name: WaybillLayoutStore.shouName, title: "收",
-                 defaultSize: 11.28, linked: [WaybillLayoutStore.shouCircleName]),
+                 defaultSize: 11.28, canBold: false),
         Editable(name: WaybillLayoutStore.rcvNameName, title: "收件姓名",
                  defaultSize: 9.0, defaultBold: true),
         Editable(name: WaybillLayoutStore.rcvPhoneName, title: "收件电话",
                  defaultSize: 9.0, defaultBold: true),
         Editable(name: WaybillLayoutStore.rcvAddrName, title: "收件地址",
                  defaultSize: 10.5, defaultBold: true),
+        Editable(name: WaybillLayoutStore.leftNo1Name, title: "左单号1",
+                 defaultSize: 7.0, canFlip: true),
+        Editable(name: WaybillLayoutStore.rightNo1Name, title: "右单号1",
+                 defaultSize: 7.0, canFlip: true),
+        Editable(name: WaybillLayoutStore.leftNo2Name, title: "左单号2",
+                 defaultSize: 7.0, canFlip: true),
+        Editable(name: WaybillLayoutStore.rightNo2Name, title: "右单号2",
+                 defaultSize: 7.0, canFlip: true),
         Editable(name: WaybillLayoutStore.jiName, title: "寄",
                  defaultSize: 11.28),
         Editable(name: WaybillLayoutStore.sndNameName, title: "寄件姓名",
@@ -52,39 +72,38 @@ struct WaybillLayoutSettingsView: View {
                  defaultSize: 8.0),
         Editable(name: WaybillLayoutStore.sndAddrName, title: "寄件地址",
                  defaultSize: 8.0),
-        Editable(name: WaybillLayoutStore.yanyanshiName, title: "已验视",
-                 defaultText: "已验视", defaultSize: 15.79, defaultBold: true),
-        Editable(name: WaybillLayoutStore.neijianName, title: "内件",
-                 defaultSize: 9.3),
-        Editable(name: WaybillLayoutStore.timeName, title: "时间",
-                 defaultSize: 8.27),
-        Editable(name: WaybillLayoutStore.pageName, title: "页码",
-                 defaultSize: 8.27),
-        Editable(name: WaybillLayoutStore.productName, title: "产品名",
-                 defaultSize: 12.03),
-        Editable(name: WaybillLayoutStore.bigNoName, title: "大单号",
-                 defaultSize: 12.03, defaultBold: true),
         Editable(name: WaybillLayoutStore.rightBarCodeName, title: "右下条码",
                  hasFont: false),
         Editable(name: WaybillLayoutStore.rightNoName, title: "右下单号",
                  defaultSize: 8.27, defaultBold: true, canFlip: true),
-        Editable(name: WaybillLayoutStore.leftNo1Name, title: "左单号1",
-                 defaultSize: 7.0, canFlip: true),
-        Editable(name: WaybillLayoutStore.leftNo2Name, title: "左单号2",
-                 defaultSize: 7.0, canFlip: true),
-        Editable(name: WaybillLayoutStore.rightNo1Name, title: "右单号1",
-                 defaultSize: 7.0, canFlip: true),
-        Editable(name: WaybillLayoutStore.rightNo2Name, title: "右单号2",
-                 defaultSize: 7.0, canFlip: true)
+        Editable(name: WaybillLayoutStore.neijianName, title: "内件",
+                 defaultSize: 9.3),
+        Editable(name: WaybillLayoutStore.yanyanshiName, title: "已验视",
+                 defaultText: "已验视", defaultSize: 15.79, defaultBold: true),
+        Editable(name: WaybillLayoutStore.timeName, title: "时间",
+                 defaultSize: 8.27),
+        Editable(name: WaybillLayoutStore.pageName, title: "页码",
+                 defaultSize: 8.27)
     ]
+
+    /// 自定义条目的选择器 tag 前缀，避免跟模板元素名撞
+    private static let customPrefix = "c:"
+
+    /// 当前选的是内置元素还是自定义条目
+    private enum SlotSel {
+        case builtin(Editable)
+        case custom(WaybillCustomText)
+    }
 
     /// 当前全部的微调；字典键是模板元素名，没改过的元素不在里面
     @State private var ovs: [String: WaybillElementOverride] = [:]
     /// 自定义文字（每张面单都印）
     @State private var customs: [WaybillCustomText] = []
     @State private var previewImage: UIImage?
-    @State private var selectedName: String = WaybillLayoutStore.yanyanshiName
+    @State private var selectedName: String = WaybillLayoutStore.productName
     @State private var resetAsk: ResetAsk?
+    /// 新增自定义时弹出的草稿
+    @State private var newDraft: WaybillCustomText?
     /// 打字时的延迟重画任务
     @State private var pendingRedraw: DispatchWorkItem? = nil
 
@@ -93,17 +112,12 @@ struct WaybillLayoutSettingsView: View {
     private struct ResetAsk: Identifiable {
         let name: String
         let title: String
-        let linked: [String]
         var id: String { name }
-    }
-
-    private var current: Editable {
-        targets.first(where: { $0.name == selectedName }) ?? targets[0]
     }
 
     var body: some View {
         List {
-            // MARK: 预览（只标当前在调的这块）
+            // MARK: 预览（每块整块都能点）
             Section {
                 GeometryReader { geo in
                     let imgH = min(geo.size.height, previewHeight)
@@ -122,7 +136,11 @@ struct WaybillLayoutSettingsView: View {
                                 .overlay(ProgressView())
                                 .overlay(Rectangle().stroke(Color.gray.opacity(0.4), lineWidth: 0.5))
                         }
-                        markerBox(current, in: CGSize(width: imgW, height: imgH))
+                        // 每块铺一层透明热区：整块区域都能点，而且只认轻点，不拦列表滚动
+                        ForEach(allTags, id: \.self) { tag in
+                            tapArea(tag, in: CGSize(width: imgW, height: imgH))
+                        }
+                        markerBox(in: CGSize(width: imgW, height: imgH))
                     }
                     .frame(width: imgW, height: imgH)
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
@@ -133,7 +151,7 @@ struct WaybillLayoutSettingsView: View {
             } header: {
                 Text("预览")
             } footer: {
-                Text("蓝色虚框标的就是下面正在调的那一块。改完松手，这张图会重画一遍。")
+                Text("点哪一块就选中哪一块，整块区域都能点，边上还多留了一圈方便点中；空白处点了不会换。上下滚动照常滑就行。")
             }
 
             // MARK: 选谁
@@ -142,74 +160,98 @@ struct WaybillLayoutSettingsView: View {
                     ForEach(targets, id: \.name) { t in
                         Text(t.title).tag(t.name)
                     }
+                    ForEach(customs) { c in
+                        Text(c.text.isEmpty ? "（未命名）" : c.text)
+                            .tag(WaybillLayoutSettingsView.customPrefix + c.id)
+                    }
                 }
                 .pickerStyle(.menu)
             } footer: {
-                Text("点开可以换一块调，下面所有设置都跟着换到这一块。")
+                Text("顺序跟面单上从上到下一致。你自己加的自定义文字排在最下面。")
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
             // MARK: 位置
             Section {
                 HStack {
-                    Text("当前偏移")
+                    Text("当前位置")
                     Spacer(minLength: 12)
-                    Text(offsetText(selectedName))
+                    Text(posText())
                         .foregroundColor(.secondary)
                         .monospacedDigit()
                 }
 
                 HStack(spacing: 14) {
-                    nudgeButton("arrow.left") { nudge(selectedName, dx: -0.5, dy: 0) }
-                    nudgeButton("arrow.right") { nudge(selectedName, dx: 0.5, dy: 0) }
-                    nudgeButton("arrow.up") { nudge(selectedName, dx: 0, dy: -0.5) }
-                    nudgeButton("arrow.down") { nudge(selectedName, dx: 0, dy: 0.5) }
+                    nudgeButton("arrow.left") { nudge(dx: -0.5, dy: 0) }
+                    nudgeButton("arrow.right") { nudge(dx: 0.5, dy: 0) }
+                    nudgeButton("arrow.up") { nudge(dx: 0, dy: -0.5) }
+                    nudgeButton("arrow.down") { nudge(dx: 0, dy: 0.5) }
                     Spacer(minLength: 8)
-                    Button("归零") { applyOffset(selectedName, dx: 0, dy: 0) }
-                        .buttonStyle(.bordered)
+                    if isBuiltin {
+                        Button("归零") { resetOffsetOfSelection() }
+                            .buttonStyle(.bordered)
+                    }
                 }
             } header: {
                 Text("位置")
             } footer: {
-                Text("一次 0.5 毫米。正数往右往下，负数往左往上；归零是回到模板原位。")
+                Text(posFooter())
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
             // MARK: 样式（跟着选中走）
             Section {
-                if current.defaultText != nil {
+                if case .builtin(let t)? = slot(selectedName) {
+                    if t.defaultText != nil {
+                        HStack {
+                            Text("文字")
+                            Spacer(minLength: 12)
+                            TextField(t.defaultText ?? "", text: textBinding(t))
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                    if t.hasFont {
+                        stepperRow("字号", value: sizeBinding(t), in: 6...40, step: 0.5, suffix: " pt")
+                    }
+                    if t.hasFont && t.canBold {
+                        Toggle("加粗", isOn: boldBinding(t))
+                    }
+                    if t.canFlip {
+                        Toggle("翻转（左边看正序）", isOn: flipBinding(t))
+                    }
+                    Button("恢复默认（" + t.title + "）") {
+                        resetAsk = ResetAsk(name: t.name, title: t.title)
+                    }
+                    .foregroundColor(.red)
+                } else if case .custom(let c)? = slot(selectedName) {
                     HStack {
-                        Text("文字")
+                        Text("内容")
                         Spacer(minLength: 12)
-                        TextField(current.defaultText ?? "", text: textBinding(current))
+                        TextField("文字或符号", text: customTextBinding(c.id))
                             .multilineTextAlignment(.trailing)
                     }
+                    stepperRow("字号", value: customSizeBinding(c.id), in: 6...40, step: 0.5, suffix: " pt")
+                    Toggle("加粗", isOn: customBoldBinding(c.id))
+                    Button("删除这一条") { deleteCustom(c.id) }
+                        .foregroundColor(.red)
                 }
-                if current.hasFont {
-                    stepperRow("字号", value: sizeBinding(current), in: 6...40, step: 0.5, suffix: " pt")
-                    Toggle("加粗", isOn: boldBinding(current))
-                }
-                if current.canFlip {
-                    Toggle("翻转（左边看正序）", isOn: flipBinding(current))
-                }
-                Button("恢复默认（" + current.title + "）") {
-                    resetAsk = ResetAsk(name: current.name, title: current.title, linked: current.linked)
-                }
-                .foregroundColor(.red)
             } header: {
-                Text(current.title)
+                Text(titleOfSelection())
             } footer: {
-                Text(footerText(current))
+                Text(styleFooter())
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
             // MARK: 自定义文字
             Section {
                 ForEach(customs) { item in
-                    NavigationLink(destination: CustomTextEditView(item: item, onSave: { updated in
-                        saveCustom(updated)
-                    })) {
+                    NavigationLink(destination: CustomTextEditView(
+                        item: item, isNew: false,
+                        validator: { validateCustom($0) },
+                        onSave: { saveCustom($0) }
+                    )) {
                         HStack {
-                            Text(item.text.isEmpty ? "（空）" : item.text)
+                            Text(item.text.isEmpty ? "（未命名）" : item.text)
                                 .foregroundColor(.primary)
                             Spacer(minLength: 12)
                             Text(String(format: "%.1f·%.1f mm", item.xMm, item.yMm))
@@ -223,39 +265,117 @@ struct WaybillLayoutSettingsView: View {
                     list.remove(atOffsets: idx)
                     WaybillCustomTextStore.shared.setAll(list)
                     customs = list
+                    if slot(selectedName) == nil {
+                        selectedName = WaybillLayoutStore.productName
+                    }
                     refreshPreview()
                 }
-                Button("添加一条") { addCustom() }
+                Button {
+                    var n = WaybillCustomText()
+                    n.text = ""
+                    n.xMm = 10
+                    n.yMm = 60
+                    newDraft = n
+                } label: {
+                    Label("添加一条", systemImage: "plus.circle.fill")
+                }
             } header: {
                 Text("自定义文字")
             } footer: {
-                Text("每张面单都印，可以加多条，左滑删除。比如「易碎」「↑↑」这种随时要出现的字或符号。")
+                Text("点「添加一条」先弹编辑页，保存成功才进列表和上面的选择器。名字不能跟内置的重复。")
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
         }
         .navigationTitle("面单排版")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { loadValues() }
+        .sheet(item: $newDraft) { item in
+            NavigationView {
+                CustomTextEditView(item: item, isNew: true,
+                                   validator: { validateCustom($0) },
+                                   onSave: { saved in
+                                       saveCustom(saved)
+                                       selectedName = WaybillLayoutSettingsView.customPrefix + saved.id
+                                   })
+            }
+            .navigationViewStyle(.stack)
+        }
         .alert(item: $resetAsk) { ask in
             Alert(title: Text("恢复默认"),
                   message: Text("把「" + ask.title + "」恢复到模板原样？"),
                   primaryButton: .destructive(Text("恢复")) {
                       WaybillLayoutStore.shared.clear(name: ask.name)
-                      for l in ask.linked {
-                          WaybillLayoutStore.shared.clear(name: l)
-                      }
                       loadValues()
                   },
                   secondaryButton: .cancel(Text("取消")))
         }
     }
 
-    private func footerText(_ t: Editable) -> String {
+    // MARK: - 选中项的类型判断
+
+    private func slot(_ tag: String) -> SlotSel? {
+        if tag.hasPrefix(WaybillLayoutSettingsView.customPrefix) {
+            let id = String(tag.dropFirst(WaybillLayoutSettingsView.customPrefix.count))
+            if let c = customs.first(where: { $0.id == id }) {
+                return .custom(c)
+            }
+            return nil
+        }
+        if let t = targets.first(where: { $0.name == tag }) {
+            return .builtin(t)
+        }
+        return nil
+    }
+
+    private var isBuiltin: Bool {
+        if case .builtin? = slot(selectedName) { return true }
+        return false
+    }
+
+    private func titleOfSelection() -> String {
+        if case .builtin(let t)? = slot(selectedName) { return t.title }
+        if case .custom? = slot(selectedName) { return "自定义" }
+        return "—"
+    }
+
+    private func posText() -> String {
+        if case .builtin(let t)? = slot(selectedName) {
+            let o = offset(t.name)
+            return String(format: "右 %.1f · 下 %.1f mm", o.width, o.height)
+        }
+        if case .custom(let c)? = slot(selectedName) {
+            return String(format: "左 %.1f · 上 %.1f mm", c.xMm, c.yMm)
+        }
+        return "—"
+    }
+
+    private func posFooter() -> String {
+        if case .custom? = slot(selectedName) {
+            return "自定义这块直接按纸边量：距左边 / 距顶部。一次 0.5 毫米。"
+        }
+        return "一次 0.5 毫米。正数往右往下，负数往左往上；归零是回到模板原位。"
+    }
+
+    private func styleFooter() -> String {
+        if case .builtin(let t)? = slot(selectedName) { return builtinFooter(t) }
+        if case .custom? = slot(selectedName) {
+            return "这一条是你自己加的，位置、字号、加粗都只作用在它身上，每张面单都会印。"
+        }
+        return ""
+    }
+
+    private func builtinFooter(_ t: Editable) -> String {
+        if t.name == WaybillLayoutStore.shouName {
+            return "黑底圆 + 白字，圆的直径跟着字号一起变：字号调大，圆和字同步变大。加粗没意义，所以没放。"
+        }
         if t.name == WaybillLayoutStore.yanyanshiName {
             return "文字清空就不打印这一行。"
         }
-        if t.name == WaybillLayoutStore.rightBarCodeName {
-            return "条码只能挪位置，字号和加粗对它没有意义。"
+        if t.name == WaybillLayoutStore.rightBarCodeName || t.name == WaybillLayoutStore.topBarCodeName {
+            return "条码只能挪位置，字号和加粗对它没有意义，改了也扫不出来。"
+        }
+        if t.name == WaybillLayoutStore.sorterName {
+            return "分拣码（大头笔）是打印上去的字，字号和加粗都能调。"
         }
         if t.name == WaybillLayoutStore.neijianName {
             return "内件内容在每条运单里填，这里只管位置、字号、加粗。默认位置已往左收 2mm。"
@@ -263,16 +383,61 @@ struct WaybillLayoutSettingsView: View {
         return "位置、字号、加粗都只作用在这一块；三个面单模板通用。"
     }
 
-    // MARK: - 预览上的标记
+    // MARK: - 预览上的标记与点击
 
-    private func markerBox(_ t: Editable, in size: CGSize) -> some View {
-        let r = viewRect(t.name, in: size)
+    private func markerBox(in size: CGSize) -> some View {
+        let r = markerRect(in: size)
         return Rectangle()
             .stroke(Color.blue, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
             .background(Color.blue.opacity(0.10))
             .frame(width: r.width, height: r.height)
             .position(x: r.midX, y: r.midY)
             .allowsHitTesting(false)
+    }
+
+    private func markerRect(in size: CGSize) -> CGRect {
+        if case .builtin(let t)? = slot(selectedName) {
+            return viewRect(t.name, in: size)
+        }
+        if case .custom(let c)? = slot(selectedName) {
+            return customViewRect(c, in: size)
+        }
+        return CGRect(x: 0, y: 0, width: 1, height: 1)
+    }
+
+    /// 预览里所有能点的块（内置 + 自定义）
+    private var allTags: [String] {
+        targets.map { $0.name } + customs.map { WaybillLayoutSettingsView.customPrefix + $0.id }
+    }
+
+    /// 一块的透明点击区。只认轻点（onTapGesture），所以不会跟列表的上下滚动抢手势。
+    private func tapArea(_ tag: String, in size: CGSize) -> some View {
+        let r = hotRect(tag, in: size)
+        return Rectangle()
+            .fill(Color.clear)
+            .contentShape(Rectangle())
+            .frame(width: r.width, height: r.height)
+            .position(x: r.midX, y: r.midY)
+            .onTapGesture {
+                if slot(tag) != nil {
+                    selectedName = tag
+                }
+            }
+    }
+
+    /// 热区比实际块往外扩一点（约 1mm），小字也能点中
+    private func hotRect(_ tag: String, in size: CGSize) -> CGRect {
+        var r: CGRect
+        if tag.hasPrefix(WaybillLayoutSettingsView.customPrefix) {
+            let id = String(tag.dropFirst(WaybillLayoutSettingsView.customPrefix.count))
+            guard let c = customs.first(where: { $0.id == id }) else {
+                return CGRect(x: 0, y: 0, width: 1, height: 1)
+            }
+            r = customViewRect(c, in: size)
+        } else {
+            r = viewRect(tag, in: size)
+        }
+        return r.insetBy(dx: -4, dy: -3)
     }
 
     /// 模板坐标 → 预览图上的矩形。模板是 300dpi 网格（76mm = 897.6 单位，130mm = 1535.4 单位）。
@@ -295,6 +460,21 @@ struct WaybillLayoutSettingsView: View {
                       height: max(10, hUnit / gridH * size.height))
     }
 
+    /// 自定义文字没有模板框，按字数和字号估一个示意框（只用来画蓝框和点选）。
+    private func customViewRect(_ c: WaybillCustomText, in size: CGSize) -> CGRect {
+        let unitPerMM = CGFloat(300.0 / 25.4)
+        let gridW = CGFloat(76.0) * unitPerMM
+        let gridH = CGFloat(130.0) * unitPerMM
+        let px = CGFloat(c.fontSize) * 300.0 / 72.0
+        let chars = CGFloat(max(1, c.text.count))
+        let wUnit = max(px * 0.8, chars * px * 0.95)
+        let hUnit = max(px * 1.3, 24)
+        return CGRect(x: CGFloat(c.xMm) * unitPerMM / gridW * size.width,
+                      y: CGFloat(c.yMm) * unitPerMM / gridH * size.height,
+                      width: max(14, wUnit / gridW * size.width),
+                      height: max(10, hUnit / gridH * size.height))
+    }
+
     // MARK: - 偏移读写
 
     private func offset(_ name: String) -> CGSize {
@@ -305,7 +485,6 @@ struct WaybillLayoutSettingsView: View {
     private func applyOffset(_ name: String, dx: Double, dy: Double) {
         let nx = min(50, max(-50, dx))
         let ny = min(50, max(-50, dy))
-        // 「收」字外头那个圆圈要跟着一起挪，不然字和圈会分开
         var names: [String] = [name]
         if let t = targets.first(where: { $0.name == name }) {
             names.append(contentsOf: t.linked)
@@ -320,14 +499,24 @@ struct WaybillLayoutSettingsView: View {
         refreshPreview()
     }
 
-    private func nudge(_ name: String, dx: Double, dy: Double) {
-        let base = offset(name)
-        applyOffset(name, dx: base.width + dx, dy: base.height + dy)
+    private func nudge(dx: Double, dy: Double) {
+        if case .builtin(let t)? = slot(selectedName) {
+            let base = offset(t.name)
+            applyOffset(t.name, dx: base.width + dx, dy: base.height + dy)
+            return
+        }
+        if case .custom(let c)? = slot(selectedName) {
+            updateCustom(c.id) { item in
+                item.xMm = min(76, max(0, item.xMm + dx))
+                item.yMm = min(130, max(0, item.yMm + dy))
+            }
+        }
     }
 
-    private func offsetText(_ name: String) -> String {
-        let o = offset(name)
-        return String(format: "右 %.1f mm / 下 %.1f mm", o.width, o.height)
+    private func resetOffsetOfSelection() {
+        if case .builtin(let t)? = slot(selectedName) {
+            applyOffset(t.name, dx: 0, dy: 0)
+        }
     }
 
     private func nudgeButton(_ symbol: String, action: @escaping () -> Void) -> some View {
@@ -339,7 +528,7 @@ struct WaybillLayoutSettingsView: View {
         .buttonStyle(.bordered)
     }
 
-    // MARK: - 绑定
+    // MARK: - 内置元素的绑定
 
     private func textBinding(_ t: Editable) -> Binding<String> {
         Binding(get: { ovs[t.name]?.text ?? (t.defaultText ?? "") },
@@ -394,17 +583,57 @@ struct WaybillLayoutSettingsView: View {
         }
     }
 
-    // MARK: - 自定义文字
+    // MARK: - 自定义文字的绑定
 
-    private func addCustom() {
-        var item = WaybillCustomText()
-        item.text = "自定义"
-        item.xMm = 10
-        item.yMm = 60
+    private func customTextBinding(_ id: String) -> Binding<String> {
+        Binding(get: { self.customs.first(where: { $0.id == id })?.text ?? "" },
+                set: { v in
+                    self.updateCustom(id, debounced: true) { $0.text = v }
+                })
+    }
+
+    private func customSizeBinding(_ id: String) -> Binding<Double> {
+        Binding(get: { self.customs.first(where: { $0.id == id })?.fontSize ?? 10.0 },
+                set: { v in
+                    self.updateCustom(id) { $0.fontSize = v }
+                })
+    }
+
+    private func customBoldBinding(_ id: String) -> Binding<Bool> {
+        Binding(get: { self.customs.first(where: { $0.id == id })?.bold ?? false },
+                set: { v in
+                    self.updateCustom(id) { $0.bold = v }
+                })
+    }
+
+    private func updateCustom(_ id: String, debounced: Bool = false,
+                              _ mutate: (inout WaybillCustomText) -> Void) {
+        guard var c = customs.first(where: { $0.id == id }) else { return }
+        mutate(&c)
         var list = customs
-        list.append(item)
+        if let i = list.firstIndex(where: { $0.id == id }) {
+            list[i] = c
+        }
         WaybillCustomTextStore.shared.setAll(list)
         customs = list
+        if debounced {
+            pendingRedraw?.cancel()
+            let item = DispatchWorkItem { self.refreshPreview() }
+            pendingRedraw = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: item)
+        } else {
+            refreshPreview()
+        }
+    }
+
+    private func deleteCustom(_ id: String) {
+        var list = customs
+        list.removeAll { $0.id == id }
+        WaybillCustomTextStore.shared.setAll(list)
+        customs = list
+        if slot(selectedName) == nil {
+            selectedName = WaybillLayoutStore.productName
+        }
         refreshPreview()
     }
 
@@ -420,6 +649,25 @@ struct WaybillLayoutSettingsView: View {
         refreshPreview()
     }
 
+    /// 名字不能跟内置的重名，也不能跟另一条自定义重名，否则选择器里分不清。
+    private func validateCustom(_ c: WaybillCustomText) -> String? {
+        let t = c.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty {
+            return "内容不能是空的。"
+        }
+        let reserved = targets.map { $0.title } + ["自定义"]
+        if reserved.contains(t) {
+            return "「" + t + "」是内置的名字，换一个，不然在选择器里分不清。"
+        }
+        let dup = customs.contains {
+            $0.id != c.id && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == t
+        }
+        if dup {
+            return "已经有一条叫「" + t + "」的自定义了，换一个名字。"
+        }
+        return nil
+    }
+
     // MARK: - 取值
 
     private func loadValues() {
@@ -429,6 +677,9 @@ struct WaybillLayoutSettingsView: View {
         ovs = store.map
         WaybillCustomTextStore.shared.reload()
         customs = WaybillCustomTextStore.shared.items
+        if slot(selectedName) == nil {
+            selectedName = WaybillLayoutStore.productName
+        }
         refreshPreview()
     }
 
@@ -488,14 +739,23 @@ struct WaybillLayoutSettingsView: View {
 }
 
 /// 单条自定义文字的编辑页：内容、字号、加粗、距左边、距顶部。
+/// 新增时从「添加一条」弹出来，保存前先过 validator（撞名就不让存）。
 struct CustomTextEditView: View {
 
     @State private var draft: WaybillCustomText
+    @State private var errText: String = ""
+    @State private var showErr: Bool = false
+    private let isNew: Bool
+    private let validator: (WaybillCustomText) -> String?
     private let onSave: (WaybillCustomText) -> Void
     @Environment(\.presentationMode) private var presentationMode
 
-    init(item: WaybillCustomText, onSave: @escaping (WaybillCustomText) -> Void) {
+    init(item: WaybillCustomText, isNew: Bool,
+         validator: @escaping (WaybillCustomText) -> String?,
+         onSave: @escaping (WaybillCustomText) -> Void) {
         _draft = State(initialValue: item)
+        self.isNew = isNew
+        self.validator = validator
         self.onSave = onSave
     }
 
@@ -505,11 +765,13 @@ struct CustomTextEditView: View {
                 HStack {
                     Text("内容")
                     Spacer(minLength: 12)
-                    TextField("自定义", text: $draft.text)
+                    TextField("文字或符号", text: $draft.text)
                         .multilineTextAlignment(.trailing)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
                 }
             } footer: {
-                Text("字也行、符号也行，比如「易碎」「↑↑」。清空就不印。")
+                Text("字也行、符号也行，比如「易碎」「↑↑」。不能跟内置元素重名。")
             }
 
             Section {
@@ -545,17 +807,36 @@ struct CustomTextEditView: View {
                     }
                 }
             } footer: {
-                Text("纸是 76×130mm，从左上角量。")
+                Text("纸是 76×130mm，从左上角量。保存后还能在上面用方向键微调。")
             }
 
             Section {
-                Button("保存") {
-                    onSave(draft)
-                    presentationMode.wrappedValue.dismiss()
-                }
+                Button(isNew ? "保存并加到选择器" : "保存") { trySave() }
+                    .foregroundColor(.accentColor)
             }
         }
-        .navigationTitle("自定义文字")
+        .navigationTitle(isNew ? "新增自定义文字" : "编辑自定义文字")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarItems(
+            leading: Button("取消") { presentationMode.wrappedValue.dismiss() },
+            trailing: Button("保存") { trySave() }
+        )
+        .alert(isPresented: $showErr) {
+            Alert(title: Text("保存不了"),
+                  message: Text(errText),
+                  dismissButton: .default(Text("知道了")))
+        }
+    }
+
+    private func trySave() {
+        var d = draft
+        d.text = d.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let e = validator(d) {
+            errText = e
+            showErr = true
+            return
+        }
+        onSave(d)
+        presentationMode.wrappedValue.dismiss()
     }
 }
