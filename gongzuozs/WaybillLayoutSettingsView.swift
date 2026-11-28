@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 面单排版：上面一张整面单预览，点图上任意位置就跳到那一块，蓝色虚框标出来。
+/// 面单排版：上面一张整面单预览，点哪一块就选中哪一块，蓝色虚框标出来。
 /// 选择器按面单从上到下排；位置用方向键微调（一次 0.5mm），字号、加粗在下面调。
 /// 自定义文字也进同一个选择器，添加时先弹编辑页，保存后才出现。
 struct WaybillLayoutSettingsView: View {
@@ -150,30 +150,42 @@ struct WaybillLayoutSettingsView: View {
                 .listRowBackground(Color(UIColor.secondarySystemBackground))
             }
 
-            // MARK: 选谁
+            // MARK: 选择 + 位置 + 样式 + 自定义（合成一块，段与段之间不再留大空隙）
             Section {
-                Picker("当前", selection: $selectedName) {
-                    ForEach(targets, id: \.name) { t in
-                        Text(t.title).tag(t.name)
+                // 选择器
+                HStack(spacing: 6) {
+                    Text("当前")
+                    Text("此处选择参数，预览图也可点击")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 8)
+                    Picker("", selection: $selectedName) {
+                        ForEach(targets, id: \.name) { t in
+                            Text(t.title).tag(t.name)
+                        }
+                        ForEach(customs) { c in
+                            Text(c.text.isEmpty ? "（未命名）" : c.text)
+                                .tag(WaybillLayoutSettingsView.customPrefix + c.id)
+                        }
                     }
-                    ForEach(customs) { c in
-                        Text(c.text.isEmpty ? "（未命名）" : c.text)
-                            .tag(WaybillLayoutSettingsView.customPrefix + c.id)
-                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
                 }
-                .pickerStyle(.menu)
-            }
-            .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
-            // MARK: 位置
-            Section {
+                // 位置
                 HStack {
-                    Text("当前位置")
+                    Text("位置")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
                     Spacer(minLength: 12)
                     Text(posText())
+                        .font(.footnote)
                         .foregroundColor(.secondary)
                         .monospacedDigit()
                 }
+                .padding(.top, 6)
 
                 HStack(spacing: 14) {
                     nudgeButton("arrow.left") { nudge(dx: -0.5, dy: 0) }
@@ -182,13 +194,13 @@ struct WaybillLayoutSettingsView: View {
                     nudgeButton("arrow.down") { nudge(dx: 0, dy: 0.5) }
                     Spacer(minLength: 0)
                 }
-            } header: {
-                Text("位置")
-            }
-            .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
-            // MARK: 样式（跟着选中走）
-            Section {
+                // 样式（跟着选中走）
+                Text(titleOfSelection())
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .padding(.top, 6)
+
                 if case .builtin(let t)? = slot(selectedName) {
                     if t.defaultText != nil {
                         HStack {
@@ -211,6 +223,9 @@ struct WaybillLayoutSettingsView: View {
                         resetAsk = ResetAsk(name: t.name, title: t.title)
                     }
                     .foregroundColor(.red)
+                    Text(builtinFooter(t))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                 } else if case .custom(let c)? = slot(selectedName) {
                     HStack {
                         Text("内容")
@@ -222,16 +237,17 @@ struct WaybillLayoutSettingsView: View {
                     Toggle("加粗", isOn: customBoldBinding(c.id))
                     Button("删除这一条") { deleteCustom(c.id) }
                         .foregroundColor(.red)
+                    Text("这一条是你自己加的，位置、字号、加粗都只作用在它身上，每张面单都会印。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                 }
-            } header: {
-                Text(titleOfSelection())
-            } footer: {
-                Text(styleFooter())
-            }
-            .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
-            // MARK: 自定义文字
-            Section {
+                // 自定义文字
+                Text("自定义文字")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .padding(.top, 6)
+
                 ForEach(customs) { item in
                     NavigationLink(destination: CustomTextEditView(
                         item: item, isNew: false,
@@ -267,8 +283,6 @@ struct WaybillLayoutSettingsView: View {
                 } label: {
                     Label("添加一条", systemImage: "plus.circle.fill")
                 }
-            } header: {
-                Text("自定义文字")
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
         }
@@ -330,14 +344,6 @@ struct WaybillLayoutSettingsView: View {
         return "—"
     }
 
-    private func styleFooter() -> String {
-        if case .builtin(let t)? = slot(selectedName) { return builtinFooter(t) }
-        if case .custom? = slot(selectedName) {
-            return "这一条是你自己加的，位置、字号、加粗都只作用在它身上，每张面单都会印。"
-        }
-        return ""
-    }
-
     private func builtinFooter(_ t: Editable) -> String {
         if t.name == WaybillLayoutStore.shouName {
             return "黑底圆 + 白字，圆的直径跟着字号一起变：字号调大，圆和字同步变大。加粗没意义，所以没放。"
@@ -385,18 +391,20 @@ struct WaybillLayoutSettingsView: View {
     }
 
     /// 一块的透明点击区。只认轻点（onTapGesture），所以不会跟列表的上下滚动抢手势。
+    /// 注意手势必须加在 frame 之后、position 之前：position 返回的视图会撑满父容器，
+    /// 手势放它后面会让每块的热区都变成整张图，点哪都选最后一块。
     private func tapArea(_ tag: String, in size: CGSize) -> some View {
         let r = hotRect(tag, in: size)
         return Rectangle()
             .fill(Color.clear)
-            .contentShape(Rectangle())
             .frame(width: r.width, height: r.height)
-            .position(x: r.midX, y: r.midY)
+            .contentShape(Rectangle())
             .onTapGesture {
                 if slot(tag) != nil {
                     selectedName = tag
                 }
             }
+            .position(x: r.midX, y: r.midY)
     }
 
     /// 热区比实际块往外扩一点（约 1mm），小字也能点中

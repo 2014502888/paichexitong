@@ -29,7 +29,6 @@ final class WaybillLayoutStore {
 
     /// 设置页和渲染器都按元素名取
     static let shouName = "Memo4"
-    static let shouCircleName = "Shape4"
     static let jiName = "Memo18"
     static let rcvNameName = "Memo6"
     static let rcvPhoneName = "Memo2"
