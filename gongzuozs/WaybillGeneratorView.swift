@@ -658,9 +658,17 @@ struct WaybillGeneratorView: View {
         let receiver = printQueue.removeFirst()
         let record = makeRecord(receiver)
 
-        guard let image = WaybillRenderer.renderImage(record, index: printDone + 1, total: printTotal, renderDpi: 203),
+        // 把「第几张 / 共几张」一起发给电脑端，助手按真实批次结算，
+        // 不再靠时间间隔猜；中途卡纸也不会把一批劈成两批。
+        // 再带上单号和省份：够日志认出是哪一单，几十字节，对速度没有可感影响
+        let host = printerHost.trimmingCharacters(in: .whitespaces)
+        let idx = printDone + 1
+        let enc = CharacterSet.urlQueryAllowed
+        let noArg = record.waybillNo.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
+        let provArg = record.receiver.prov.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
+        guard let image = WaybillRenderer.renderImage(record, index: idx, total: printTotal, renderDpi: 203),
               let png = image.pngData(),
-              let url = URL(string: "http://\(printerHost.trimmingCharacters(in: .whitespaces))/print") else {
+              let url = URL(string: "http://\(host)/print?i=\(idx)&n=\(printTotal)&no=\(noArg)&prov=\(provArg)") else {
             printDone += 1
             printFailed += 1
             printNext()
@@ -1711,6 +1719,22 @@ struct WaybillSettingsView: View {
                     Text("打印助手（电脑端）").foregroundColor(.primary)
                 } footer: {
                     Text("电脑上要开着打印助手，手机和电脑在同一个 WiFi 下。地址格式：IP:端口，例如 192.168.4.101:8787")
+                        .foregroundColor(.secondary)
+                }
+                .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+                Section {
+                    NavigationLink(destination: WaybillLayoutSettingsView()) {
+                        HStack {
+                            Text("已验视 / 内件的位置字号")
+                                .foregroundColor(.primary)
+                            Spacer()
+                        }
+                    }
+                } header: {
+                    Text("面单排版").foregroundColor(.primary)
+                } footer: {
+                    Text("调「已验视」的文字、字号、加粗和位置，以及「内件」的字号、加粗和位置。改完预览和打印立即生效，三个模板通用。")
                         .foregroundColor(.secondary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))

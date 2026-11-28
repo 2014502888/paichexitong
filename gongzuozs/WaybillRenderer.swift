@@ -187,8 +187,13 @@ enum WaybillRenderer {
         // 否则元素按原坐标画在更小的画布上，会整体往右下溢出被裁掉。
         // 字号已经按 renderDpi 换算，框跟着缩同一比例，两者才对得上。
         let s = renderDpi / 300.0
-        let x = CGFloat(el.left ?? 0) * s
-        let y = CGFloat(el.top ?? 0) * s
+        // 设置页「面单排版」的微调只作用在动过的元素上，没动过的完全照模板原样。
+        // 偏移是毫米，1 毫米固定等于 11.8158 个模板单位（模板 898 单位 = 76mm），
+        // 所以同一份微调对三个模板通用，也不受 renderDpi 影响。
+        let ovr = WaybillLayoutStore.shared.override(for: el.name)
+        let mmToUnit = CGFloat(300.0 / 25.4)
+        let x = (CGFloat(el.left ?? 0) + CGFloat(ovr?.dxMm ?? 0) * mmToUnit) * s
+        let y = (CGFloat(el.top ?? 0) + CGFloat(ovr?.dyMm ?? 0) * mmToUnit) * s
         let w = CGFloat(el.w ?? 0) * s
         let h = CGFloat(el.h ?? 0) * s
         if x >= pageW || y >= pageH { return }
@@ -196,10 +201,12 @@ enum WaybillRenderer {
 
         switch el.kind {
         case "text":
-            let text = resolveText(el, ctx: ctx)
+            let text = ovr?.text ?? resolveText(el, ctx: ctx)
             if text.isEmpty { return }
-            let px0 = CGFloat(el.font?.size ?? 12) * renderDpi / 72
-            let weight: UIFont.Weight = (el.font?.bold ?? false) ? .bold : .regular
+            let baseSize = CGFloat(ovr?.fontSize ?? el.font?.size ?? 12)
+            let px0 = baseSize * renderDpi / 72
+            let isBold = ovr?.bold ?? (el.font?.bold ?? false)
+            let weight: UIFont.Weight = isBold ? .bold : .regular
             var font = UIFont.systemFont(ofSize: px0, weight: weight)
             let para = NSMutableParagraphStyle()
             if el.halign == "haCenter" { para.alignment = .center }
