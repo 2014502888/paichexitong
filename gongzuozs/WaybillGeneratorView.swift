@@ -1584,12 +1584,12 @@ struct WaybillSettingsView: View {
                 // 1 寄件人信息
                 Section {
                     NavigationLink(destination: SenderInfoSettingsView(draft: $draft, onCommit: { commit() })) {
-                        Text("寄件人信息").foregroundColor(.blue)
+                        Text("编辑寄件人信息").foregroundColor(.blue)
                     }
                 } header: {
                     Text("寄件人信息").foregroundColor(.primary)
                 } footer: {
-                    Text("跟面单排版一样点进去看，页面最下面那个蓝色按钮才开始编辑。")
+                    Text("寄件人信息修改，支持加密。")
                         .foregroundColor(.secondary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))

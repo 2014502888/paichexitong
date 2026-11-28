@@ -11,8 +11,6 @@ struct SenderInfoSettingsView: View {
 
     @State private var isEditing = false
     @State private var showClearAsk = false
-    @State private var showMaskEditor = false
-    @State private var maskEditorCommitted = false
     @AppStorage(WaybillPrivacy.senderEncryptKey) private var encryptSender = false
 
     var body: some View {
@@ -31,6 +29,7 @@ struct SenderInfoSettingsView: View {
                                 .filter { !$0.isEmpty }
                                 .joined(separator: " "))
                     infoRow("详细地址", draft.address)
+                    infoRow("信息加密", encryptSender ? "已开启" : "未开启")
                 }
 
                 if isEditing {
@@ -40,10 +39,6 @@ struct SenderInfoSettingsView: View {
                             .foregroundColor(.primary)
                         Toggle("", isOn: $encryptSender)
                             .labelsHidden()
-                            .onChange(of: encryptSender) { value in
-                                // 打开开关就进规则页：设哪一项、从第几位到第几位
-                                if value { showMaskEditor = true }
-                            }
                         Spacer(minLength: 8)
                         Text("清空以上寄件人信息")
                             .font(.subheadline)
@@ -60,8 +55,17 @@ struct SenderInfoSettingsView: View {
                 }
             } header: {
                 Text("寄件人").foregroundColor(.primary)
+            } footer: {
+                if isEditing {
+                    Text("开关只管生不生效：开着按下面规则打星号，关掉就原样打印。规则本身随时可改。")
+                        .foregroundColor(.secondary)
+                }
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+            if isEditing {
+                SenderMaskInlineEditor(sender: draft)
+            }
 
             Section {
                 Button(isEditing ? "完成" : "编辑寄件人信息") {
@@ -90,15 +94,6 @@ struct SenderInfoSettingsView: View {
                       onCommit()
                   },
                   secondaryButton: .cancel(Text("取消")))
-        }
-        .sheet(isPresented: $showMaskEditor, onDismiss: {
-            // 没点「完成」就退出来，说明没打算启用，开关退回关闭
-            if !maskEditorCommitted { encryptSender = false }
-            maskEditorCommitted = false
-        }) {
-            SenderMaskEditorView(sender: draft) {
-                maskEditorCommitted = true
-            }
         }
         .onDisappear { onCommit() }
     }

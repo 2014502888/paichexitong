@@ -107,7 +107,7 @@ struct WaybillLayoutSettingsView: View {
     /// 打字时的延迟重画任务
     @State private var pendingRedraw: DispatchWorkItem? = nil
 
-    private let previewHeight: CGFloat = 430
+    private let previewHeight: CGFloat = 380
 
     private struct ResetAsk: Identifiable {
         let name: String
@@ -146,10 +146,8 @@ struct WaybillLayoutSettingsView: View {
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
                 .frame(height: previewHeight)
-                .listRowInsets(EdgeInsets(top: 10, leading: 8, bottom: 6, trailing: 8))
+                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                 .listRowBackground(Color(UIColor.secondarySystemBackground))
-            } header: {
-                Text("预览")
             } footer: {
                 Text("点哪一块就选中哪一块，整块区域都能点，边上还多留了一圈方便点中；空白处点了不会换。上下滚动照常滑就行。")
             }
