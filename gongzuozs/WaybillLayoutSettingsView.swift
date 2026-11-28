@@ -108,6 +108,8 @@ struct WaybillLayoutSettingsView: View {
     @State private var pendingRedraw: DispatchWorkItem? = nil
 
     private let previewHeight: CGFloat = 380
+    /// 固定按 76×130 的比例算宽度，不跟着容器尺寸变
+    private var previewWidth: CGFloat { previewHeight * 76.0 / 130.0 }
 
     private struct ResetAsk: Identifiable {
         let name: String
@@ -119,32 +121,31 @@ struct WaybillLayoutSettingsView: View {
         List {
             // MARK: 预览（每块整块都能点）
             Section {
-                GeometryReader { geo in
-                    let imgH = min(geo.size.height, previewHeight)
-                    let imgW = imgH * 76.0 / 130.0
-                    ZStack {
-                        if let img = previewImage {
-                            Image(uiImage: img)
-                                .resizable()
-                                .interpolation(.none)
-                                .frame(width: imgW, height: imgH)
-                                .overlay(Rectangle().stroke(Color.gray.opacity(0.4), lineWidth: 0.5))
-                        } else {
-                            Rectangle()
-                                .fill(Color.white)
-                                .frame(width: imgW, height: imgH)
-                                .overlay(ProgressView())
-                                .overlay(Rectangle().stroke(Color.gray.opacity(0.4), lineWidth: 0.5))
-                        }
-                        // 每块铺一层透明热区：整块区域都能点，而且只认轻点，不拦列表滚动
-                        ForEach(allTags, id: \.self) { tag in
-                            tapArea(tag, in: CGSize(width: imgW, height: imgH))
-                        }
-                        markerBox(in: CGSize(width: imgW, height: imgH))
+                // 尺寸全用常量。之前用 GeometryReader 的 geo.size.height 算高度，
+                // List 首帧测出来的高度不是 380，图片会从 0 一下跳到满尺寸，看着就是抖
+                ZStack {
+                    if let img = previewImage {
+                        Image(uiImage: img)
+                            .resizable()
+                            .interpolation(.none)
+                            .frame(width: previewWidth, height: previewHeight)
+                            .clipped()
+                            .overlay(Rectangle().stroke(Color.gray.opacity(0.4), lineWidth: 0.5))
+                    } else {
+                        Rectangle()
+                            .fill(Color.white)
+                            .frame(width: previewWidth, height: previewHeight)
+                            .overlay(ProgressView())
+                            .overlay(Rectangle().stroke(Color.gray.opacity(0.4), lineWidth: 0.5))
                     }
-                    .frame(width: imgW, height: imgH)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                    // 每块铺一层透明热区：整块区域都能点，而且只认轻点，不拦列表滚动
+                    ForEach(allTags, id: \.self) { tag in
+                        tapArea(tag, in: CGSize(width: previewWidth, height: previewHeight))
+                    }
+                    markerBox(in: CGSize(width: previewWidth, height: previewHeight))
                 }
+                .frame(width: previewWidth, height: previewHeight)
+                .frame(maxWidth: .infinity)
                 .frame(height: previewHeight)
                 .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                 .listRowBackground(Color(UIColor.secondarySystemBackground))
@@ -224,10 +225,10 @@ struct WaybillLayoutSettingsView: View {
                             resetAsk = ResetAsk(name: t.name, title: t.title)
                         }
                         .foregroundColor(.red)
+                        Spacer(minLength: 0)
                         Text("三个面单模版通用")
                             .font(.caption2)
                             .foregroundColor(.secondary)
-                        Spacer(minLength: 0)
                     }
                     if !builtinFooter(t).isEmpty {
                         Text(builtinFooter(t))
@@ -664,7 +665,9 @@ struct WaybillLayoutSettingsView: View {
         if slot(selectedName) == nil {
             selectedName = WaybillLayoutStore.productName
         }
-        refreshPreview()
+        // 首帧先让列表把布局落稳，再画 200dpi 的图：同步渲染会卡住第一帧，
+        // 表现出来就是刚进页面预览抖一下
+        DispatchQueue.main.async { self.refreshPreview() }
     }
 
     // MARK: - 预览渲染

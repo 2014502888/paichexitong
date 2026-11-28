@@ -13,9 +13,6 @@ enum NetRuntimeStore {
 
     static let fileName = "NDP48-x86-x64-AllOS-ENU.exe"
 
-    /// 官方离线包真实大小，用来判断下载是否完整
-    static let expectedBytes: Int64 = 121_346_568
-
     static var dir: URL {
         let fm = FileManager.default
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -53,34 +50,31 @@ enum NetRuntimeStore {
     }
 }
 
-/// 取当前 WiFi（en0）的 IPv4，取不到再退回任意一个非回环地址
+/// 只认 WiFi（en0）的 IPv4。蜂窝网的 10.x 地址电脑根本连不上，不能拿来当下载地址
 func runtimeLocalIPv4() -> String? {
     var addrs: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&addrs) == 0, let first = addrs else { return nil }
     defer { freeifaddrs(addrs) }
 
-    var fallback: String?
     var p = first
     while true {
         let flags = Int32(p.pointee.ifa_flags)
         let isUp = (flags & IFF_UP) != 0
         let isLoop = (flags & IFF_LOOPBACK) != 0
         if isUp && !isLoop, let addr = p.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) {
-            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            let rc = getnameinfo(addr, socklen_t(addr.pointee.sa_len),
-                                 &host, socklen_t(host.count),
-                                 nil, 0, NI_NUMERICHOST)
-            if rc == 0 {
-                let ip = String(cString: host)
-                let name = String(cString: p.pointee.ifa_name)
-                if name == "en0" { return ip }
-                if fallback == nil { fallback = ip }
+            let name = String(cString: p.pointee.ifa_name)
+            if name == "en0" {
+                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                let rc = getnameinfo(addr, socklen_t(addr.pointee.sa_len),
+                                     &host, socklen_t(host.count),
+                                     nil, 0, NI_NUMERICHOST)
+                if rc == 0 { return String(cString: host) }
             }
         }
         guard let next = p.pointee.ifa_next else { break }
         p = next
     }
-    return fallback
+    return nil
 }
 
 // MARK: - 下载
@@ -180,6 +174,10 @@ final class RuntimeFileServer: ObservableObject {
                                             qos: .userInitiated,
                                             attributes: .concurrent)
 
+    deinit {
+        listener?.cancel()
+    }
+
     func start() {
         guard !running else { return }
         errorText = nil
@@ -246,22 +244,30 @@ final class RuntimeFileServer: ObservableObject {
                     self.refreshAddress()
                 }
             case .failed(let e):
-                DispatchQueue.main.async {
-                    self.listener?.cancel()
-                    self.listener = nil
-                    if canFallback {
-                        self.portIndex += 1
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            self.listenNext()
-                        }
-                    } else {
-                        self.running = false
-                        self.address = nil
-                        self.errorText = "网页服务起不来：\(e.localizedDescription)"
-                    }
-                }
+                // 端口被占时系统有的报 .failed、有的报 .waiting，两个都得往下顺延
+                self.fallbackOrFail(e, canFallback: canFallback)
+            case .waiting(let e):
+                self.fallbackOrFail(e, canFallback: canFallback)
             default:
                 break
+            }
+        }
+    }
+
+    /// 一个端口起不来就顺延，顺延到头还不行才报错
+    private func fallbackOrFail(_ e: NWError, canFallback: Bool) {
+        DispatchQueue.main.async {
+            self.listener?.cancel()
+            self.listener = nil
+            if canFallback {
+                self.portIndex += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    self.listenNext()
+                }
+            } else {
+                self.running = false
+                self.address = nil
+                self.errorText = "网页服务起不来：\(e.localizedDescription)"
             }
         }
     }
@@ -336,6 +342,7 @@ final class RuntimeFileServer: ObservableObject {
             + "</body></html>"
         let body = Data(html.utf8)
         let headText = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+            + "Cache-Control: no-store\r\n"
             + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         conn.send(content: Data(headText.utf8), completion: .contentProcessed { _ in
             conn.send(content: body, completion: .contentProcessed { _ in
@@ -349,6 +356,7 @@ final class RuntimeFileServer: ObservableObject {
         guard let fh = FileHandle(forReadingAtPath: path) else { conn.cancel(); return }
         let size = NetRuntimeStore.fileSize
         let headText = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+            + "Cache-Control: no-store\r\n"
             + "Content-Length: \(size)\r\n"
             + "Content-Disposition: attachment; filename=\"\(NetRuntimeStore.fileName)\"\r\n"
             + "Connection: close\r\n\r\n"
@@ -466,7 +474,7 @@ struct NetRuntimeSection: View {
         } header: {
             Text("Win7 运行库（.NET Framework 4.8）")
         } footer: {
-            Text("Win7 第一次打开打印助手会提示缺这个运行库。先在这下到手机上，再打开网页服务，电脑浏览器打开上面的地址下到电脑。第一次打开会问是否允许访问本地网络，点允许。Win10/11 用不着这一节。")
+            Text("Win7 第一次打开打印助手会提示缺这个运行库。先在这下到手机上，再打开网页服务，电脑浏览器打开上面的地址下到电脑。下载期间手机别锁屏、别切到别的 App，一锁屏电脑那头就断。如果系统问是否允许访问本地网络，点允许。Win10/11 用不着这一节。")
                 .foregroundColor(.secondary)
         }
         .listRowBackground(Color(UIColor.tertiarySystemBackground))
