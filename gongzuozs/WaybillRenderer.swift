@@ -181,7 +181,43 @@ enum WaybillRenderer {
             for el in tpl.elements {
                 drawElement(el, cg: cg, ctx: ctxMap, pageW: w, pageH: h, renderDpi: renderDpi)
             }
+
+            // 用户加的自定义文字最后画，盖在最上层
+            for item in WaybillCustomTextStore.shared.items {
+                drawCustomText(item, cg: cg, renderDpi: renderDpi)
+            }
         }
+    }
+
+    /// 画一条自定义文字：位置按毫米定位，字号按 pt，横排。
+    private static func drawCustomText(_ item: WaybillCustomText, cg: CGContext, renderDpi: CGFloat) {
+        let text = item.text
+        if text.isEmpty { return }
+        if item.xMm < 0 || item.yMm < 0 || item.xMm > 76 || item.yMm > 130 { return }
+
+        let s = renderDpi / 300.0
+        let unitPerMM = CGFloat(300.0 / 25.4)
+        let px = max(6, CGFloat(item.fontSize) * renderDpi / 72)
+        let weight: UIFont.Weight = item.bold ? .bold : .regular
+        let font = UIFont.systemFont(ofSize: px, weight: weight)
+        let para = NSMutableParagraphStyle()
+        para.alignment = .left
+        para.lineBreakMode = .byCharWrapping
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: UIColor.black, .paragraphStyle: para
+        ]
+
+        let x = CGFloat(item.xMm) * unitPerMM * s
+        let y = CGFloat(item.yMm) * unitPerMM * s
+        // 横向给满纸宽，纵向按字号估一行多一点；超出纸面会被裁掉，跟打印一致
+        let boxW = 76.0 * unitPerMM * s
+        let boxH = px * 1.8
+        cg.saveGState()
+        cg.textMatrix = .identity
+        (text as NSString).draw(with: CGRect(x: x, y: y, width: boxW, height: boxH),
+                                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                attributes: attrs, context: nil)
+        cg.restoreGState()
     }
 
     private static func drawElement(_ el: WaybillElement, cg: CGContext, ctx: [String: String], pageW: CGFloat, pageH: CGFloat, renderDpi: CGFloat) {
@@ -193,6 +229,8 @@ enum WaybillRenderer {
         // 偏移是毫米，1 毫米固定等于 11.8158 个模板单位（模板 898 单位 = 76mm），
         // 所以同一份微调对三个模板通用，也不受 renderDpi 影响。
         let ovr = WaybillLayoutStore.shared.override(for: el.name)
+        /// 竖排单号是否反方向排
+        let flipped = ovr?.flip ?? false
         let mmToUnit = CGFloat(300.0 / 25.4)
         let x = (CGFloat(el.left ?? 0) + CGFloat(ovr?.dxMm ?? 0) * mmToUnit) * s
         let y = (CGFloat(el.top ?? 0) + CGFloat(ovr?.dyMm ?? 0) * mmToUnit) * s
@@ -249,9 +287,10 @@ enum WaybillRenderer {
 
             if (el.rotation ?? 0) == 270 {
                 // 竖排文本：整块顺时针转 90°，字符保持横向，从上往下排（邮政竖排单号就这个效果）
+                // 翻转时逆时针转，数字反过来排，从纸的左边看也是正序
                 cg.saveGState()
                 cg.translateBy(x: x + w / 2, y: y + h / 2)
-                cg.rotate(by: .pi / 2)
+                cg.rotate(by: flipped ? -.pi / 2 : .pi / 2)
                 (text as NSString).draw(
                     with: CGRect(x: -h / 2, y: -w / 2, width: max(h, 1), height: max(w, 1)),
                     options: [.usesLineFragmentOrigin, .usesFontLeading],

@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// 面单排版微调页：上面一张面单预览，点任意一个虚线框就能拖动位置，松手立即生效。
-/// 可调的四块：「已验视」「内件」「打印时间」「第N/M」。
-/// 字号、加粗、已验视的文字放在下面设置项里，每块都能单独恢复默认。
+/// 面单排版：上面一张整面单预览，当前在调哪一块，就用蓝色虚框标在它身上。
+/// 用方向键移动（一次 0.5mm），字号、加粗在下面调，恢复默认只恢复当前选中的那块。
+/// 十二块可选：已验视、内件、时间、页码、产品名、大单号、右下条码、右下单号、左单号1/2、右单号1/2。
 struct WaybillLayoutSettingsView: View {
 
     /// 一个可调元素：模板名 + 显示名 + 模板原值（恢复默认的落点）
@@ -14,26 +14,76 @@ struct WaybillLayoutSettingsView: View {
         let defaultText: String?
         let defaultSize: Double
         let defaultBold: Bool
+        /// 条码没有字号和加粗，只有位置
+        let hasFont: Bool
+        /// 竖排单号可以翻转方向
+        let canFlip: Bool
+        /// 跟着一起动的元素（比如「收」字外头那个圆圈）
+        let linked: [String]
+
+        init(name: String, title: String, defaultText: String? = nil,
+             defaultSize: Double = 12.0, defaultBold: Bool = false,
+             hasFont: Bool = true, canFlip: Bool = false, linked: [String] = []) {
+            self.name = name
+            self.title = title
+            self.defaultText = defaultText
+            self.defaultSize = defaultSize
+            self.defaultBold = defaultBold
+            self.hasFont = hasFont
+            self.canFlip = canFlip
+            self.linked = linked
+        }
     }
 
     private let targets: [Editable] = [
+        Editable(name: WaybillLayoutStore.shouName, title: "收",
+                 defaultSize: 11.28, linked: [WaybillLayoutStore.shouCircleName]),
+        Editable(name: WaybillLayoutStore.rcvNameName, title: "收件姓名",
+                 defaultSize: 9.0, defaultBold: true),
+        Editable(name: WaybillLayoutStore.rcvPhoneName, title: "收件电话",
+                 defaultSize: 9.0, defaultBold: true),
+        Editable(name: WaybillLayoutStore.rcvAddrName, title: "收件地址",
+                 defaultSize: 10.5, defaultBold: true),
+        Editable(name: WaybillLayoutStore.jiName, title: "寄",
+                 defaultSize: 11.28),
+        Editable(name: WaybillLayoutStore.sndNameName, title: "寄件姓名",
+                 defaultSize: 8.0),
+        Editable(name: WaybillLayoutStore.sndPhoneName, title: "寄件电话",
+                 defaultSize: 8.0),
+        Editable(name: WaybillLayoutStore.sndAddrName, title: "寄件地址",
+                 defaultSize: 8.0),
         Editable(name: WaybillLayoutStore.yanyanshiName, title: "已验视",
                  defaultText: "已验视", defaultSize: 15.79, defaultBold: true),
         Editable(name: WaybillLayoutStore.neijianName, title: "内件",
-                 defaultText: nil, defaultSize: 9.3, defaultBold: false),
+                 defaultSize: 9.3),
         Editable(name: WaybillLayoutStore.timeName, title: "时间",
-                 defaultText: nil, defaultSize: 8.27, defaultBold: false),
+                 defaultSize: 8.27),
         Editable(name: WaybillLayoutStore.pageName, title: "页码",
-                 defaultText: nil, defaultSize: 8.27, defaultBold: false)
+                 defaultSize: 8.27),
+        Editable(name: WaybillLayoutStore.productName, title: "产品名",
+                 defaultSize: 12.03),
+        Editable(name: WaybillLayoutStore.bigNoName, title: "大单号",
+                 defaultSize: 12.03, defaultBold: true),
+        Editable(name: WaybillLayoutStore.rightBarCodeName, title: "右下条码",
+                 hasFont: false),
+        Editable(name: WaybillLayoutStore.rightNoName, title: "右下单号",
+                 defaultSize: 8.27, defaultBold: true, canFlip: true),
+        Editable(name: WaybillLayoutStore.leftNo1Name, title: "左单号1",
+                 defaultSize: 7.0, canFlip: true),
+        Editable(name: WaybillLayoutStore.leftNo2Name, title: "左单号2",
+                 defaultSize: 7.0, canFlip: true),
+        Editable(name: WaybillLayoutStore.rightNo1Name, title: "右单号1",
+                 defaultSize: 7.0, canFlip: true),
+        Editable(name: WaybillLayoutStore.rightNo2Name, title: "右单号2",
+                 defaultSize: 7.0, canFlip: true)
     ]
 
     /// 当前全部的微调；字典键是模板元素名，没改过的元素不在里面
     @State private var ovs: [String: WaybillElementOverride] = [:]
+    /// 自定义文字（每张面单都印）
+    @State private var customs: [WaybillCustomText] = []
     @State private var previewImage: UIImage?
     @State private var selectedName: String = WaybillLayoutStore.yanyanshiName
-    @State private var draggingName: String? = nil
-    /// 拖动中的临时偏移，单位毫米
-    @State private var dragMM: CGSize = .zero
     @State private var resetAsk: ResetAsk?
     /// 打字时的延迟重画任务
     @State private var pendingRedraw: DispatchWorkItem? = nil
@@ -43,12 +93,17 @@ struct WaybillLayoutSettingsView: View {
     private struct ResetAsk: Identifiable {
         let name: String
         let title: String
+        let linked: [String]
         var id: String { name }
+    }
+
+    private var current: Editable {
+        targets.first(where: { $0.name == selectedName }) ?? targets[0]
     }
 
     var body: some View {
         List {
-            // MARK: 预览 + 拖动
+            // MARK: 预览（只标当前在调的这块）
             Section {
                 GeometryReader { geo in
                     let imgH = min(geo.size.height, previewHeight)
@@ -67,9 +122,7 @@ struct WaybillLayoutSettingsView: View {
                                 .overlay(ProgressView())
                                 .overlay(Rectangle().stroke(Color.gray.opacity(0.4), lineWidth: 0.5))
                         }
-                        ForEach(targets, id: \.name) { t in
-                            overlayBox(t, in: CGSize(width: imgW, height: imgH))
-                        }
+                        markerBox(current, in: CGSize(width: imgW, height: imgH))
                     }
                     .frame(width: imgW, height: imgH)
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
@@ -78,22 +131,32 @@ struct WaybillLayoutSettingsView: View {
                 .listRowInsets(EdgeInsets(top: 10, leading: 8, bottom: 6, trailing: 8))
                 .listRowBackground(Color(UIColor.secondarySystemBackground))
             } header: {
-                Text("点框拖动位置")
+                Text("预览")
             } footer: {
-                Text("四个虚线框分别是「已验视」「内件」「时间」「第N/M」的位置。点一下选中，按住直接拖，松手立刻生效；拖动时字不跟着走，松手后整张重画，以重画后的为准。")
+                Text("蓝色虚框标的就是下面正在调的那一块。改完松手，这张图会重画一遍。")
             }
 
-            // MARK: 选中的是谁 + 方向微调
+            // MARK: 选谁
             Section {
-                Picker("", selection: $selectedName) {
+                Picker("当前", selection: $selectedName) {
                     ForEach(targets, id: \.name) { t in
                         Text(t.title).tag(t.name)
                     }
                 }
-                .pickerStyle(.segmented)
-                .onChange(of: selectedName) { _ in
-                    draggingName = nil
-                    dragMM = .zero
+                .pickerStyle(.menu)
+            } footer: {
+                Text("点开可以换一块调，下面所有设置都跟着换到这一块。")
+            }
+            .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+            // MARK: 位置
+            Section {
+                HStack {
+                    Text("当前偏移")
+                    Spacer(minLength: 12)
+                    Text(offsetText(selectedName))
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
                 }
 
                 HStack(spacing: 14) {
@@ -105,45 +168,70 @@ struct WaybillLayoutSettingsView: View {
                     Button("归零") { applyOffset(selectedName, dx: 0, dy: 0) }
                         .buttonStyle(.bordered)
                 }
-
-                HStack {
-                    Text("当前偏移")
-                    Spacer(minLength: 12)
-                    Text(offsetText(selectedName))
-                        .foregroundColor(.secondary)
-                        .monospacedDigit()
-                }
             } header: {
-                Text("微调")
+                Text("位置")
             } footer: {
-                Text("方向键一次 0.5 毫米，手机上拖不准就用它。正数往右往下。")
+                Text("一次 0.5 毫米。正数往右往下，负数往左往上；归零是回到模板原位。")
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
-            // MARK: 四块的字号 / 加粗 / 文字
-            ForEach(targets, id: \.name) { t in
-                Section {
-                    if let dt = t.defaultText {
+            // MARK: 样式（跟着选中走）
+            Section {
+                if current.defaultText != nil {
+                    HStack {
+                        Text("文字")
+                        Spacer(minLength: 12)
+                        TextField(current.defaultText ?? "", text: textBinding(current))
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+                if current.hasFont {
+                    stepperRow("字号", value: sizeBinding(current), in: 6...40, step: 0.5, suffix: " pt")
+                    Toggle("加粗", isOn: boldBinding(current))
+                }
+                if current.canFlip {
+                    Toggle("翻转（左边看正序）", isOn: flipBinding(current))
+                }
+                Button("恢复默认（" + current.title + "）") {
+                    resetAsk = ResetAsk(name: current.name, title: current.title, linked: current.linked)
+                }
+                .foregroundColor(.red)
+            } header: {
+                Text(current.title)
+            } footer: {
+                Text(footerText(current))
+            }
+            .listRowBackground(Color(UIColor.tertiarySystemBackground))
+            // MARK: 自定义文字
+            Section {
+                ForEach(customs) { item in
+                    NavigationLink(destination: CustomTextEditView(item: item, onSave: { updated in
+                        saveCustom(updated)
+                    })) {
                         HStack {
-                            Text("文字")
+                            Text(item.text.isEmpty ? "（空）" : item.text)
+                                .foregroundColor(.primary)
                             Spacer(minLength: 12)
-                            TextField(dt, text: textBinding(t))
-                                .multilineTextAlignment(.trailing)
+                            Text(String(format: "%.1f·%.1f mm", item.xMm, item.yMm))
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
                         }
                     }
-                    stepperRow("字号", value: sizeBinding(t), in: 6...40, step: 0.5, suffix: " pt")
-                    Toggle("加粗", isOn: boldBinding(t))
-                    Button("恢复默认（" + t.title + "）") {
-                        resetAsk = ResetAsk(name: t.name, title: t.title)
-                    }
-                    .foregroundColor(.red)
-                } header: {
-                    Text(t.title)
-                } footer: {
-                    Text(footerText(t))
                 }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
+                .onDelete { idx in
+                    var list = customs
+                    list.remove(atOffsets: idx)
+                    WaybillCustomTextStore.shared.setAll(list)
+                    customs = list
+                    refreshPreview()
+                }
+                Button("添加一条") { addCustom() }
+            } header: {
+                Text("自定义文字")
+            } footer: {
+                Text("每张面单都印，可以加多条，左滑删除。比如「易碎」「↑↑」这种随时要出现的字或符号。")
             }
+            .listRowBackground(Color(UIColor.tertiarySystemBackground))
         }
         .navigationTitle("面单排版")
         .navigationBarTitleDisplayMode(.inline)
@@ -153,6 +241,9 @@ struct WaybillLayoutSettingsView: View {
                   message: Text("把「" + ask.title + "」恢复到模板原样？"),
                   primaryButton: .destructive(Text("恢复")) {
                       WaybillLayoutStore.shared.clear(name: ask.name)
+                      for l in ask.linked {
+                          WaybillLayoutStore.shared.clear(name: l)
+                      }
                       loadValues()
                   },
                   secondaryButton: .cancel(Text("取消")))
@@ -161,70 +252,47 @@ struct WaybillLayoutSettingsView: View {
 
     private func footerText(_ t: Editable) -> String {
         if t.name == WaybillLayoutStore.yanyanshiName {
-            return "文字清空就不打印这一行。位置在预览里拖。"
+            return "文字清空就不打印这一行。"
+        }
+        if t.name == WaybillLayoutStore.rightBarCodeName {
+            return "条码只能挪位置，字号和加粗对它没有意义。"
         }
         if t.name == WaybillLayoutStore.neijianName {
-            return "内件名称的字号、加粗；内容在每条运单里填。位置默认已经往左收 2mm，要再调就在预览里拖。"
+            return "内件内容在每条运单里填，这里只管位置、字号、加粗。默认位置已往左收 2mm。"
         }
-        if t.name == WaybillLayoutStore.timeName {
-            return "打印时间默认从离左边 12.81mm 起，跟内件左对齐；要挪就在预览里拖。"
-        }
-        return "「第N/M个」的字号、加粗和位置，三模板通用。"
+        return "位置、字号、加粗都只作用在这一块；三个面单模板通用。"
     }
 
-    // MARK: - 预览上那几个框
+    // MARK: - 预览上的标记
 
-    private func overlayBox(_ t: Editable, in size: CGSize) -> some View {
-        let extra: CGSize = (draggingName == t.name) ? dragMM : .zero
-        let r = viewRect(t.name, in: size, extra: extra)
-        let on = (selectedName == t.name)
-        let stroke = on ? StrokeStyle(lineWidth: 2.0) : StrokeStyle(lineWidth: 1.0, dash: [5, 3])
+    private func markerBox(_ t: Editable, in size: CGSize) -> some View {
+        let r = viewRect(t.name, in: size)
         return Rectangle()
-            .stroke(on ? Color.blue : Color.blue.opacity(0.55), style: stroke)
-            .background(on ? Color.blue.opacity(0.13) : Color.blue.opacity(0.045))
+            .stroke(Color.blue, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+            .background(Color.blue.opacity(0.10))
             .frame(width: r.width, height: r.height)
             .position(x: r.midX, y: r.midY)
-            .contentShape(Rectangle())
-            .onTapGesture { selectedName = t.name }
-            .gesture(dragGesture(t.name, in: size))
+            .allowsHitTesting(false)
     }
 
     /// 模板坐标 → 预览图上的矩形。模板是 300dpi 网格（76mm = 897.6 单位，130mm = 1535.4 单位）。
-    private func viewRect(_ name: String, in size: CGSize, extra: CGSize) -> CGRect {
+    private func viewRect(_ name: String, in size: CGSize) -> CGRect {
         guard let tpl = WaybillRenderer.loadTemplate(key: WaybillProduct.parcel.templateKey),
               let el = tpl.elements.first(where: { ($0.name ?? "") == name }) else {
-            return CGRect(x: 0, y: 0, width: 0, height: 0)
+            return CGRect(x: 0, y: 0, width: 1, height: 1)
         }
         let unitPerMM = CGFloat(300.0 / 25.4)
         let gridW = CGFloat(tpl.paperWMm) / 25.4 * 300
         let gridH = CGFloat(tpl.paperHMm) / 25.4 * 300
         let off = offset(name)
-        let leftUnit = CGFloat(el.left ?? 0) + CGFloat(off.width + extra.width) * unitPerMM
-        let topUnit = CGFloat(el.top ?? 0) + CGFloat(off.height + extra.height) * unitPerMM
+        let leftUnit = CGFloat(el.left ?? 0) + CGFloat(off.width) * unitPerMM
+        let topUnit = CGFloat(el.top ?? 0) + CGFloat(off.height) * unitPerMM
         let wUnit = CGFloat(el.w ?? 0)
         let hUnit = CGFloat(el.h ?? 0)
         return CGRect(x: leftUnit / gridW * size.width,
                       y: topUnit / gridH * size.height,
-                      width: max(18, wUnit / gridW * size.width),
-                      height: max(16, hUnit / gridH * size.height))
-    }
-
-    private func dragGesture(_ name: String, in size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 1)
-            .onChanged { g in
-                draggingName = name
-                selectedName = name
-                dragMM = CGSize(width: g.translation.width / max(1, size.width) * 76,
-                                height: g.translation.height / max(1, size.height) * 130)
-            }
-            .onEnded { g in
-                let base = offset(name)
-                let mmX = g.translation.width / max(1, size.width) * 76
-                let mmY = g.translation.height / max(1, size.height) * 130
-                draggingName = nil
-                dragMM = .zero
-                applyOffset(name, dx: base.width + mmX, dy: base.height + mmY)
-            }
+                      width: max(14, wUnit / gridW * size.width),
+                      height: max(10, hUnit / gridH * size.height))
     }
 
     // MARK: - 偏移读写
@@ -237,10 +305,19 @@ struct WaybillLayoutSettingsView: View {
     private func applyOffset(_ name: String, dx: Double, dy: Double) {
         let nx = min(50, max(-50, dx))
         let ny = min(50, max(-50, dy))
-        update(name) { ov in
-            ov.dxMm = nx
-            ov.dyMm = ny
+        // 「收」字外头那个圆圈要跟着一起挪，不然字和圈会分开
+        var names: [String] = [name]
+        if let t = targets.first(where: { $0.name == name }) {
+            names.append(contentsOf: t.linked)
         }
+        for n in names {
+            var o = ovs[n] ?? WaybillElementOverride()
+            o.dxMm = nx
+            o.dyMm = ny
+            ovs[n] = o
+            WaybillLayoutStore.shared.set(o, for: n)
+        }
+        refreshPreview()
     }
 
     private func nudge(_ name: String, dx: Double, dy: Double) {
@@ -291,6 +368,15 @@ struct WaybillLayoutSettingsView: View {
                 })
     }
 
+    private func flipBinding(_ t: Editable) -> Binding<Bool> {
+        Binding(get: { ovs[t.name]?.flip ?? false },
+                set: { v in
+                    update(t.name) { ov in
+                        ov.flip = v ? true : nil
+                    }
+                })
+    }
+
     private func update(_ name: String, debounced: Bool = false,
                         _ mutate: (inout WaybillElementOverride) -> Void) {
         var o = ovs[name] ?? WaybillElementOverride()
@@ -308,15 +394,41 @@ struct WaybillLayoutSettingsView: View {
         }
     }
 
-    // MARK: - 取值 / 存值
+    // MARK: - 自定义文字
+
+    private func addCustom() {
+        var item = WaybillCustomText()
+        item.text = "自定义"
+        item.xMm = 10
+        item.yMm = 60
+        var list = customs
+        list.append(item)
+        WaybillCustomTextStore.shared.setAll(list)
+        customs = list
+        refreshPreview()
+    }
+
+    private func saveCustom(_ item: WaybillCustomText) {
+        var list = customs
+        if let i = list.firstIndex(where: { $0.id == item.id }) {
+            list[i] = item
+        } else {
+            list.append(item)
+        }
+        WaybillCustomTextStore.shared.setAll(list)
+        customs = list
+        refreshPreview()
+    }
+
+    // MARK: - 取值
 
     private func loadValues() {
         let store = WaybillLayoutStore.shared
         store.reload()
         store.migrateNeijianShiftIfNeeded()
         ovs = store.map
-        draggingName = nil
-        dragMM = .zero
+        WaybillCustomTextStore.shared.reload()
+        customs = WaybillCustomTextStore.shared.items
         refreshPreview()
     }
 
@@ -341,7 +453,8 @@ struct WaybillLayoutSettingsView: View {
         rc.city = "泉州市"
         rc.county = "晋江市"
         rc.address = "陈埭镇洋埭村双龙路 88 号 3 栋 502 室"
-        rc.skuName = "好有趣薯片原味 70g×12 包 呀土豆烤肉味 104g×8 包"
+        // 内件用重复的「内件」两个字铺满，纯粹看换行和字号合不合适，不写真实品名
+        rc.skuName = String(repeating: "内件", count: 20)
         rc.product = .parcel
         r.receiver = rc
 
@@ -371,5 +484,78 @@ struct WaybillLayoutSettingsView: View {
                     .monospacedDigit()
             }
         }
+    }
+}
+
+/// 单条自定义文字的编辑页：内容、字号、加粗、距左边、距顶部。
+struct CustomTextEditView: View {
+
+    @State private var draft: WaybillCustomText
+    private let onSave: (WaybillCustomText) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+
+    init(item: WaybillCustomText, onSave: @escaping (WaybillCustomText) -> Void) {
+        _draft = State(initialValue: item)
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    Text("内容")
+                    Spacer(minLength: 12)
+                    TextField("自定义", text: $draft.text)
+                        .multilineTextAlignment(.trailing)
+                }
+            } footer: {
+                Text("字也行、符号也行，比如「易碎」「↑↑」。清空就不印。")
+            }
+
+            Section {
+                Stepper(value: $draft.fontSize, in: 6...40, step: 0.5) {
+                    HStack {
+                        Text("字号")
+                        Spacer(minLength: 12)
+                        Text(String(format: "%.1f pt", draft.fontSize))
+                            .foregroundColor(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                Toggle("加粗", isOn: $draft.bold)
+            }
+
+            Section {
+                Stepper(value: $draft.xMm, in: 0...76, step: 0.5) {
+                    HStack {
+                        Text("距左边")
+                        Spacer(minLength: 12)
+                        Text(String(format: "%.1f mm", draft.xMm))
+                            .foregroundColor(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                Stepper(value: $draft.yMm, in: 0...130, step: 0.5) {
+                    HStack {
+                        Text("距顶部")
+                        Spacer(minLength: 12)
+                        Text(String(format: "%.1f mm", draft.yMm))
+                            .foregroundColor(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+            } footer: {
+                Text("纸是 76×130mm，从左上角量。")
+            }
+
+            Section {
+                Button("保存") {
+                    onSave(draft)
+                    presentationMode.wrappedValue.dismiss()
+                }
+            }
+        }
+        .navigationTitle("自定义文字")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
