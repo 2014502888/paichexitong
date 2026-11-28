@@ -127,7 +127,9 @@ struct WaybillLayoutSettingsView: View {
                     if let img = previewImage {
                         Image(uiImage: img)
                             .resizable()
-                            .interpolation(.none)
+                            // 这里原来用 .none（最近邻）：598px 的预览图放大到 666px 显示时，
+                            // 条码和文字边缘会逐像素跳，看着像相机对焦那样闪。换平滑插值就没摩尔纹了
+                            .interpolation(.high)
                             .frame(width: previewWidth, height: previewHeight)
                             .clipped()
                             .overlay(Rectangle().stroke(Color.gray.opacity(0.4), lineWidth: 0.5))
