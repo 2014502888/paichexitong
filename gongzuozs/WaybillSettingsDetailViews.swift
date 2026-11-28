@@ -73,14 +73,21 @@ struct SenderInfoSettingsView: View {
                     isEditing.toggle()
                 }
                 .foregroundColor(.blue)
-            } footer: {
-                Text("点「编辑寄件人信息」才开始改，改完点「完成」保存。")
-                    .foregroundColor(.secondary)
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
         }
         .navigationTitle("寄件人信息")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                if isEditing {
+                    Button("完成") {
+                        onCommit()
+                        isEditing = false
+                    }
+                }
+            }
+        }
         .alert(isPresented: $showClearAsk) {
             Alert(title: Text("清空寄件人信息"),
                   message: Text("姓名、手机、省市区和详细地址会全部清空。"),
@@ -160,9 +167,6 @@ struct AmpApiSettingsView: View {
                     isEditing.toggle()
                 }
                 .foregroundColor(.blue)
-            } footer: {
-                Text("点「编辑接口信息」才开始改，改完点「完成」保存。")
-                    .foregroundColor(.secondary)
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
         }
@@ -260,9 +264,6 @@ struct PostalApiSettingsView: View {
                     isEditing.toggle()
                 }
                 .foregroundColor(.blue)
-            } footer: {
-                Text("点「编辑接口信息」才开始改，改完点「完成」保存。")
-                    .foregroundColor(.secondary)
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
         }

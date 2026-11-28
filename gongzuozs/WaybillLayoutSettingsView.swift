@@ -148,8 +148,6 @@ struct WaybillLayoutSettingsView: View {
                 .frame(height: previewHeight)
                 .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                 .listRowBackground(Color(UIColor.secondarySystemBackground))
-            } footer: {
-                Text("点哪一块就选中哪一块，整块区域都能点，边上还多留了一圈方便点中；空白处点了不会换。上下滚动照常滑就行。")
             }
 
             // MARK: 选谁
@@ -164,8 +162,6 @@ struct WaybillLayoutSettingsView: View {
                     }
                 }
                 .pickerStyle(.menu)
-            } footer: {
-                Text("顺序跟面单上从上到下一致。你自己加的自定义文字排在最下面。")
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
@@ -184,16 +180,10 @@ struct WaybillLayoutSettingsView: View {
                     nudgeButton("arrow.right") { nudge(dx: 0.5, dy: 0) }
                     nudgeButton("arrow.up") { nudge(dx: 0, dy: -0.5) }
                     nudgeButton("arrow.down") { nudge(dx: 0, dy: 0.5) }
-                    Spacer(minLength: 8)
-                    if isBuiltin {
-                        Button("归零") { resetOffsetOfSelection() }
-                            .buttonStyle(.bordered)
-                    }
+                    Spacer(minLength: 0)
                 }
             } header: {
                 Text("位置")
-            } footer: {
-                Text(posFooter())
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
@@ -279,8 +269,6 @@ struct WaybillLayoutSettingsView: View {
                 }
             } header: {
                 Text("自定义文字")
-            } footer: {
-                Text("点「添加一条」先弹编辑页，保存成功才进列表和上面的选择器。名字不能跟内置的重复。")
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
         }
@@ -325,11 +313,6 @@ struct WaybillLayoutSettingsView: View {
         return nil
     }
 
-    private var isBuiltin: Bool {
-        if case .builtin? = slot(selectedName) { return true }
-        return false
-    }
-
     private func titleOfSelection() -> String {
         if case .builtin(let t)? = slot(selectedName) { return t.title }
         if case .custom? = slot(selectedName) { return "自定义" }
@@ -345,13 +328,6 @@ struct WaybillLayoutSettingsView: View {
             return String(format: "左 %.1f · 上 %.1f mm", c.xMm, c.yMm)
         }
         return "—"
-    }
-
-    private func posFooter() -> String {
-        if case .custom? = slot(selectedName) {
-            return "自定义这块直接按纸边量：距左边 / 距顶部。一次 0.5 毫米。"
-        }
-        return "一次 0.5 毫米。正数往右往下，负数往左往上；归零是回到模板原位。"
     }
 
     private func styleFooter() -> String {
@@ -508,12 +484,6 @@ struct WaybillLayoutSettingsView: View {
                 item.xMm = min(76, max(0, item.xMm + dx))
                 item.yMm = min(130, max(0, item.yMm + dy))
             }
-        }
-    }
-
-    private func resetOffsetOfSelection() {
-        if case .builtin(let t)? = slot(selectedName) {
-            applyOffset(t.name, dx: 0, dy: 0)
         }
     }
 
