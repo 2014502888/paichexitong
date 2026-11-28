@@ -173,6 +173,9 @@ final class RuntimeFileServer: ObservableObject {
 
     private var listener: NWListener?
     private var actualPort: UInt16 = 0
+    /// 优先 8899，被别的程序占了就往上顺延；这些也不行才交给系统随便给
+    private let preferredPorts: [UInt16] = [8899, 8900, 8901, 8902, 8903, 8904]
+    private var portIndex = 0
     private let serverQueue = DispatchQueue(label: "printhelper.runtime.server",
                                             qos: .userInitiated,
                                             attributes: .concurrent)
@@ -181,47 +184,85 @@ final class RuntimeFileServer: ObservableObject {
         guard !running else { return }
         errorText = nil
         actualPort = 0
-        do {
-            // 端口不给死值，让系统自己挑一个空的：8899 被别的程序占了也照样起得来
-            let l = try NWListener(using: .tcp)
-            listener = l
-            l.newConnectionHandler = { [weak self] conn in
-                self?.serve(conn)
-            }
-            l.stateUpdateHandler = { [weak self] state in
-                guard let self = self else { return }
-                switch state {
-                case .ready:
-                    self.actualPort = l.port?.rawValue ?? 0
-                    DispatchQueue.main.async {
-                        self.running = true
-                        self.refreshAddress()
-                    }
-                case .failed(let e):
-                    DispatchQueue.main.async {
-                        self.running = false
-                        self.address = nil
-                        self.errorText = "网页服务起不来：\(e.localizedDescription)"
-                        self.listener?.cancel()
-                        self.listener = nil
-                    }
-                default:
-                    break
-                }
-            }
-            l.start(queue: serverQueue)
-        } catch {
-            errorText = "网页服务起不来：\(error.localizedDescription)"
-        }
+        portIndex = 0
+        listenNext()
     }
 
     func stop() {
         listener?.cancel()
         listener = nil
         actualPort = 0
-        DispatchQueue.main.async {
-            self.running = false
-            self.address = nil
+        portIndex = 0
+        running = false
+        address = nil
+    }
+
+    private func listenNext() {
+        if portIndex >= preferredPorts.count {
+            listenOnSystemPort()
+            return
+        }
+        let want = preferredPorts[portIndex]
+        guard let p = NWEndpoint.Port(rawValue: want) else {
+            portIndex += 1
+            listenNext()
+            return
+        }
+        do {
+            let l = try NWListener(using: .tcp, on: p)
+            listener = l
+            wire(l, canFallback: true)
+            l.start(queue: serverQueue)
+        } catch {
+            portIndex += 1
+            listenNext()
+        }
+    }
+
+    /// 8899～8904 全被占时才走这里，让系统自己分配
+    private func listenOnSystemPort() {
+        do {
+            let l = try NWListener(using: .tcp)
+            listener = l
+            wire(l, canFallback: false)
+            l.start(queue: serverQueue)
+        } catch {
+            errorText = "网页服务起不来：\(error.localizedDescription)"
+        }
+    }
+
+    private func wire(_ l: NWListener, canFallback: Bool) {
+        l.newConnectionHandler = { [weak self] conn in
+            self?.serve(conn)
+        }
+        l.stateUpdateHandler = { [weak self] state in
+            guard let self = self else { return }
+            switch state {
+            case .ready:
+                let port = l.port?.rawValue ?? 0
+                DispatchQueue.main.async {
+                    self.actualPort = port
+                    self.running = true
+                    self.refreshAddress()
+                }
+            case .failed(let e):
+                DispatchQueue.main.async {
+                    self.listener?.cancel()
+                    self.listener = nil
+                    if canFallback {
+                        self.portIndex += 1
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            self.listenNext()
+                        }
+                    } else {
+                        self.running = false
+                        self.address = nil
+                        self.errorText = "网页服务起不来：\(e.localizedDescription)"
+                    }
+                }
+            default:
+                break
+            }
         }
     }
 
