@@ -1572,25 +1572,6 @@ struct WaybillSettingsView: View {
     @Binding var sender: SenderProfile
     @Environment(\.presentationMode) private var presentationMode
     @State private var draft: SenderProfile
-    @State private var isEditing = false
-    @State private var activeAlert: SettingsAlert?
-    /// 加密规则编辑页
-    @State private var showMaskEditor = false
-    /// 编辑页是点了「完成」还是取消退出
-    @State private var maskEditorCommitted = false
-    /// 寄件人信息加密开关：只影响面单上打印出来的内容，默认关闭
-    @AppStorage(WaybillPrivacy.senderEncryptKey) private var encryptSender = false
-    /// 电脑端打印助手地址
-    @AppStorage("waybill.printerHost") private var printerHost = "192.168.4.101:8787"
-
-    private enum SettingsAlert: String, Identifiable {
-        case clearSender
-        case restorePostal
-        case restoreAmp
-        case exportMissing
-
-        var id: String { rawValue }
-    }
 
     init(sender: Binding<SenderProfile>) {
         _sender = sender
@@ -1600,163 +1581,45 @@ struct WaybillSettingsView: View {
     var body: some View {
         NavigationView {
             Form {
+                // 1 寄件人信息
                 Section {
-                    if isEditing {
-                        editRow("姓名", "请输入姓名", text: $draft.name)
-                        editRow("手机号", "请输入手机号", text: $draft.mobile, keyboard: .numberPad)
-                        AreaPickerRow(prov: $draft.prov, city: $draft.city, county: $draft.county)
-                        editRow("详细地址", "请输入详细地址", text: $draft.address)
-                    } else {
-                        infoRow("姓名", draft.name)
-                        infoRow("手机号", draft.mobile)
-                        infoRow("省 / 市 / 区",
-                                [draft.prov, draft.city, draft.county]
-                                    .filter { !$0.isEmpty }
-                                    .joined(separator: " "))
-                        infoRow("详细地址", draft.address)
-                    }
-                    if isEditing {
-                        HStack(spacing: 8) {
-                            Text("寄件人信息加密")
-                                .font(.subheadline)
-                                .foregroundColor(.primary)
-                            Toggle("", isOn: $encryptSender)
-                                .labelsHidden()
-                                .onChange(of: encryptSender) { value in
-                                    // 打开开关就进规则页：设哪一项、从第几位到第几位
-                                    if value { showMaskEditor = true }
-                                }
-                            Spacer(minLength: 8)
-                            Text("清空以上寄件人信息")
-                                .font(.subheadline)
-                                .foregroundColor(.red)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .stroke(Color.red, lineWidth: 1)
-                                )
-                                .contentShape(Rectangle())
-                                .onTapGesture { activeAlert = .clearSender }
-                        }
+                    NavigationLink(destination: SenderInfoSettingsView(draft: $draft, onCommit: { commit() })) {
+                        Text("寄件人信息").foregroundColor(.blue)
                     }
                 } header: {
-                    Text("寄件人").foregroundColor(.primary)
-                }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
-
-                Section {
-                    if isEditing {
-                        editRow("网点客户号", "请输入网点客户号", text: $draft.ampSenderNo, keyboard: .numberPad)
-                        editRow("接口地址", "请输入接口地址", text: $draft.ampEndpoint)
-                        editRow("授权码", "请输入授权码", text: $draft.ampAuthorization)
-                        editRow("SM4 密钥", "请输入 SM4 密钥", text: $draft.ampKeyBase64)
-                    } else {
-                        infoRow("网点客户号", draft.ampSenderNo)
-                        infoRow("接口地址", draft.ampEndpoint)
-                        infoRow("授权码", draft.ampAuthorization)
-                        infoRow("SM4 密钥", draft.ampKeyBase64)
-                    }
-                    if isEditing {
-                        HStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            Text("还原默认参数")
-                                .font(.subheadline)
-                                .foregroundColor(.red)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .stroke(Color.red, lineWidth: 1)
-                                )
-                                .contentShape(Rectangle())
-                                .onTapGesture { activeAlert = .restoreAmp }
-                        }
-                    }
-                } header: {
-                    Text("电商标快接口").foregroundColor(.primary)
-                }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
-
-                Section {
-                    if isEditing {
-                        editRow("网点客户号", "请输入网点客户号", text: $draft.senderNo, keyboard: .numberPad)
-                        editRow("密钥", "请输入密钥", text: $draft.key)
-                        editRow("接口地址", "请输入接口地址", text: $draft.endpoint)
-                    } else {
-                        infoRow("网点客户号", draft.senderNo)
-                        infoRow("密钥", draft.key)
-                        infoRow("接口地址", draft.endpoint)
-                    }
-                    if isEditing {
-                        HStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            Text("还原默认参数")
-                                .font(.subheadline)
-                                .foregroundColor(.red)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .stroke(Color.red, lineWidth: 1)
-                                )
-                                .contentShape(Rectangle())
-                                .onTapGesture { activeAlert = .restorePostal }
-                        }
-                    }
-                } header: {
-                    Text("快递包裹/标准快递接口").foregroundColor(.primary)
-                }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
-
-                Section {
-                    if isEditing {
-                        editRow("电脑地址", "192.168.4.101:8787", text: $printerHost)
-                    } else {
-                        infoRow("电脑地址", printerHost)
-                    }
-                } header: {
-                    Text("打印助手（电脑端）").foregroundColor(.primary)
+                    Text("寄件人信息").foregroundColor(.primary)
                 } footer: {
-                    Text("电脑上要开着打印助手，手机和电脑在同一个 WiFi 下。地址格式：IP:端口，例如 192.168.4.101:8787")
+                    Text("跟面单排版一样点进去看，页面最下面那个蓝色按钮才开始编辑。")
                         .foregroundColor(.secondary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
+                // 2 面单排版
                 Section {
                     NavigationLink(destination: WaybillLayoutSettingsView()) {
-                        HStack {
-                            Text("预览 · 点框拖位置")
-                                .foregroundColor(.primary)
-                            Spacer()
-                        }
+                        Text("实时预览编辑").foregroundColor(.blue)
                     }
                 } header: {
                     Text("面单排版").foregroundColor(.primary)
                 } footer: {
-                    Text("上面一张面单预览，点「已验视」或「内件」的框就能拖动位置，字号和加粗在下面调。改完立即生效，三个模板通用。")
-                        .foregroundColor(.secondary)
+                    Text("支持全部参数的移动、字号、加粗立即生效，三个模版通用")
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
+                // 3 打印助手
                 Section {
-                    Button {
-                        exportPrintHelper()
-                    } label: {
-                        HStack {
-                            Text("导出 Windows 打印助手")
-                                .foregroundColor(.blue)
-                            Spacer()
-                        }
+                    NavigationLink(destination: PrinterHostSettingsView()) {
+                        Text("编辑IP端口").foregroundColor(.blue)
                     }
                 } header: {
-                    Text("打印助手程序").foregroundColor(.primary)
+                    Text("打印助手").foregroundColor(.primary)
                 } footer: {
-                    Text("发到 Windows 电脑上双击运行，窗口里会直接显示这台电脑的地址。Win10/11 自带运行环境，不用另装。")
+                    Text("电脑上要开着打印助手，手机和电脑在同一个 WiFi 下。")
                         .foregroundColor(.secondary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))
 
+                // 4 蓝牙打印
                 Section {
                     HStack {
                         Text("蓝牙打印机").foregroundColor(.primary)
@@ -1767,6 +1630,32 @@ struct WaybillSettingsView: View {
                     Text("蓝牙打印").foregroundColor(.primary)
                 } footer: {
                     Text("后续支持手机直连蓝牙标签机直接出纸，不经过电脑。接口先留在这里。")
+                        .foregroundColor(.secondary)
+                }
+                .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+                // 5 快递包裹/标准快递接口
+                Section {
+                    NavigationLink(destination: PostalApiSettingsView(draft: $draft, onCommit: { commit() })) {
+                        Text("编辑接口信息").foregroundColor(.blue)
+                    }
+                } header: {
+                    Text("快递包裹/标准快递接口").foregroundColor(.primary)
+                } footer: {
+                    Text("快递包裹和标准快递共用的网点客户号、密钥、接口地址。")
+                        .foregroundColor(.secondary)
+                }
+                .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+                // 6 电商标快接口
+                Section {
+                    NavigationLink(destination: AmpApiSettingsView(draft: $draft, onCommit: { commit() })) {
+                        Text("编辑接口信息").foregroundColor(.blue)
+                    }
+                } header: {
+                    Text("电商标快接口").foregroundColor(.primary)
+                } footer: {
+                    Text("电商标快用的网点客户号、接口地址、授权码和 SM4 密钥。")
                         .foregroundColor(.secondary)
                 }
                 .listRowBackground(Color(UIColor.tertiarySystemBackground))
@@ -1781,119 +1670,16 @@ struct WaybillSettingsView: View {
                         DispatchQueue.main.async { commit() }
                     }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(isEditing ? "完成" : "编辑") {
-                        if isEditing { commit() }
-                        isEditing.toggle()
-                    }
-                }
-            }
-            .alert(item: $activeAlert) { item in
-                switch item {
-                case .clearSender:
-                    return Alert(
-                        title: Text("清空寄件人信息"),
-                        message: Text("姓名、手机、省市区和详细地址会全部清空，接口参数不受影响。"),
-                        primaryButton: .destructive(Text("清空")) {
-                            draft.name = ""
-                            draft.mobile = ""
-                            draft.prov = ""
-                            draft.city = ""
-                            draft.county = ""
-                            draft.address = ""
-                            commit()
-                        },
-                        secondaryButton: .cancel(Text("取消")))
-                case .restorePostal:
-                    return Alert(
-                        title: Text("还原默认参数"),
-                        message: Text("网点客户号、密钥、接口地址都会恢复成内置默认值。"),
-                        primaryButton: .destructive(Text("还原")) {
-                            draft.senderNo = SenderProfile.defaultSenderNo
-                            draft.key = SenderProfile.defaultKey
-                            draft.endpoint = SenderProfile.defaultEndpoint
-                            commit()
-                        },
-                        secondaryButton: .cancel(Text("取消")))
-                case .restoreAmp:
-                    return Alert(
-                        title: Text("还原默认参数"),
-                        message: Text("电商标快的网点客户号、接口地址、授权码、SM4 密钥都会恢复成内置默认值。"),
-                        primaryButton: .destructive(Text("还原")) {
-                            draft.ampSenderNo = SenderProfile.defaultAmpSenderNo
-                            draft.ampEndpoint = SenderProfile.defaultAmpEndpoint
-                            draft.ampAuthorization = SenderProfile.defaultAmpAuthorization
-                            draft.ampKeyBase64 = SenderProfile.defaultAmpKeyBase64
-                            commit()
-                        },
-                        secondaryButton: .cancel(Text("取消")))
-                case .exportMissing:
-                    return Alert(
-                        title: Text("没找到打印助手程序"),
-                        message: Text("App 包里缺少 PrintHelper.exe，请重新安装，或直接从电脑的 C:\\WorkHelperPrint 拷一个。"),
-                        dismissButton: .default(Text("知道了")))
-                }
-            }
-            .onDisappear {
-                DispatchQueue.main.async { commit() }
             }
         }
         .navigationViewStyle(.stack)
-        .sheet(isPresented: $showMaskEditor, onDismiss: {
-            // 没点「完成」就退出来，说明没打算启用，开关退回关闭
-            if !maskEditorCommitted { encryptSender = false }
-            maskEditorCommitted = false
-        }) {
-            SenderMaskEditorView(sender: draft) {
-                maskEditorCommitted = true
-            }
-        }
-    }
-
-    /// 把打包进 App 的 Windows 打印助手导出来分享
-    private func exportPrintHelper() {
-        guard let src = Bundle.main.url(forResource: "PrintHelper", withExtension: "exe") else {
-            activeAlert = .exportMissing
-            return
-        }
-        let dst = FileManager.default.temporaryDirectory.appendingPathComponent("打印助手.exe")
-        do {
-            if FileManager.default.fileExists(atPath: dst.path) {
-                try FileManager.default.removeItem(at: dst)
-            }
-            try FileManager.default.copyItem(at: src, to: dst)
-            presentSystemShare([dst])
-        } catch {
-            activeAlert = .exportMissing
+        .onDisappear {
+            DispatchQueue.main.async { commit() }
         }
     }
 
     private func commit() {
         if sender != draft { sender = draft }
-    }
-
-    /// 编辑态的行：标题在左、输入框在右，跟非编辑态的信息行一一对应，省市区保持下拉
-    private func editRow(_ title: String, _ placeholder: String, text: Binding<String>,
-                         keyboard: UIKeyboardType = .default) -> some View {
-        HStack {
-            Text(title).foregroundColor(.primary)
-            TextField(placeholder, text: text)
-                .keyboardType(keyboard)
-                .multilineTextAlignment(.trailing)
-                .foregroundColor(.primary)
-        }
-    }
-
-    private func infoRow(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .top) {
-            Text(title).foregroundColor(.primary)
-            Spacer()
-            Text(value.isEmpty ? "未设置" : value)
-                .multilineTextAlignment(.trailing)
-                .foregroundColor(.primary)
-                .font(.caption)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 
