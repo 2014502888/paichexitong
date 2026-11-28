@@ -171,18 +171,19 @@ final class RuntimeFileServer: ObservableObject {
     @Published var address: String?
     @Published var errorText: String?
 
-    private let port: UInt16 = 8899
     private var listener: NWListener?
+    private var actualPort: UInt16 = 0
     private let serverQueue = DispatchQueue(label: "printhelper.runtime.server",
                                             qos: .userInitiated,
                                             attributes: .concurrent)
 
     func start() {
         guard !running else { return }
-        guard let p = NWEndpoint.Port(rawValue: port) else { return }
         errorText = nil
+        actualPort = 0
         do {
-            let l = try NWListener(using: .tcp, on: p)
+            // 端口不给死值，让系统自己挑一个空的：8899 被别的程序占了也照样起得来
+            let l = try NWListener(using: .tcp)
             listener = l
             l.newConnectionHandler = { [weak self] conn in
                 self?.serve(conn)
@@ -191,6 +192,7 @@ final class RuntimeFileServer: ObservableObject {
                 guard let self = self else { return }
                 switch state {
                 case .ready:
+                    self.actualPort = l.port?.rawValue ?? 0
                     DispatchQueue.main.async {
                         self.running = true
                         self.refreshAddress()
@@ -216,6 +218,7 @@ final class RuntimeFileServer: ObservableObject {
     func stop() {
         listener?.cancel()
         listener = nil
+        actualPort = 0
         DispatchQueue.main.async {
             self.running = false
             self.address = nil
@@ -223,8 +226,9 @@ final class RuntimeFileServer: ObservableObject {
     }
 
     private func refreshAddress() {
+        guard actualPort != 0 else { return }
         if let ip = runtimeLocalIPv4() {
-            address = "http://\(ip):\(port)/"
+            address = "http://\(ip):\(actualPort)/"
         } else {
             address = nil
             errorText = "手机没连上 WiFi，连上再打开。"
