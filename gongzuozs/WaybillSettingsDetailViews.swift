@@ -380,7 +380,7 @@ struct PrinterHostSettingsView: View {
                     }
                 }
             } footer: {
-                Text("发到 Windows 电脑上双击运行，窗口里会直接显示这台电脑的地址。Win10/11 自带运行环境，不用另装。")
+                Text("发到 Windows 电脑上双击运行，窗口里会直接显示这台电脑的地址。Win10/11 自带运行环境；Win7 第一次打开会提示装 .NET Framework 4.8，按提示装完重启一次就行。")
                     .foregroundColor(.secondary)
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
@@ -389,14 +389,14 @@ struct PrinterHostSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .alert(isPresented: $showMissing) {
             Alert(title: Text("没找到打印助手程序"),
-                  message: Text("App 包里缺少 PrintHelper.exe，请重新安装，或直接从电脑的 C:\\WorkHelperPrint 拷一个。"),
+                  message: Text("App 包里缺少打印助手.exe，请重新安装 App，或直接从电脑的 C:\\WorkHelperPrint\\Win7安装包 拷一个。"),
                   dismissButton: .default(Text("知道了")))
         }
     }
 
     /// 把打包进 App 的 Windows 打印助手导出来分享
     private func exportPrintHelper() {
-        guard let src = Bundle.main.url(forResource: "PrintHelper", withExtension: "exe") else {
+        guard let src = Bundle.main.url(forResource: "打印助手", withExtension: "exe") else {
             showMissing = true
             return
         }

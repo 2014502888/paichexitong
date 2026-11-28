@@ -219,13 +219,21 @@ struct WaybillLayoutSettingsView: View {
                     if t.canFlip {
                         Toggle("翻转（左边看正序）", isOn: flipBinding(t))
                     }
-                    Button("恢复默认（" + t.title + "）") {
-                        resetAsk = ResetAsk(name: t.name, title: t.title)
+                    HStack(spacing: 8) {
+                        Button("恢复默认（" + t.title + "）") {
+                            resetAsk = ResetAsk(name: t.name, title: t.title)
+                        }
+                        .foregroundColor(.red)
+                        Text("三个面单模版通用")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer(minLength: 0)
                     }
-                    .foregroundColor(.red)
-                    Text(builtinFooter(t))
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                    if !builtinFooter(t).isEmpty {
+                        Text(builtinFooter(t))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
                 } else if case .custom(let c)? = slot(selectedName) {
                     HStack {
                         Text("内容")
@@ -360,7 +368,7 @@ struct WaybillLayoutSettingsView: View {
         if t.name == WaybillLayoutStore.neijianName {
             return "内件内容在每条运单里填，这里只管位置、字号、加粗。默认位置已往左收 2mm。"
         }
-        return "位置、字号、加粗都只作用在这一块；三个面单模板通用。"
+        return ""
     }
 
     // MARK: - 预览上的标记与点击
