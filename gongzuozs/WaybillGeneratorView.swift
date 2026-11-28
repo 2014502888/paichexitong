@@ -660,15 +660,24 @@ struct WaybillGeneratorView: View {
 
         // 把「第几张 / 共几张」一起发给电脑端，助手按真实批次结算，
         // 不再靠时间间隔猜；中途卡纸也不会把一批劈成两批。
-        // 再带上单号和省份：够日志认出是哪一单，几十字节，对速度没有可感影响
+        // 再带上单号、省份和收件人信息：汇总表要用，几百字节，对打印速度没有可感影响
         let host = printerHost.trimmingCharacters(in: .whitespaces)
         let idx = printDone + 1
-        let enc = CharacterSet.urlQueryAllowed
+        // 地址里万一有 & = + # 会破坏 query，先剔掉这几个
+        var enc = CharacterSet.urlQueryAllowed
+        enc.remove(charactersIn: "&=+?#")
         let noArg = record.waybillNo.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
         let provArg = record.receiver.prov.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
+        // 汇总表要的四项：收件人、电话、完整地址、产品。几百字节，对打印速度没有可感影响
+        let nmArg = record.receiver.name.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
+        let phArg = record.receiver.displayMobile.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
+        let adArg = record.receiver.fullAddress.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
+        let sku = record.receiver.skuName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pdText = sku.isEmpty ? record.receiver.product.title : sku
+        let pdArg = pdText.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
         guard let image = WaybillRenderer.renderImage(record, index: idx, total: printTotal, renderDpi: 203),
               let png = image.pngData(),
-              let url = URL(string: "http://\(host)/print?i=\(idx)&n=\(printTotal)&no=\(noArg)&prov=\(provArg)") else {
+              let url = URL(string: "http://\(host)/print?i=\(idx)&n=\(printTotal)&no=\(noArg)&prov=\(provArg)&nm=\(nmArg)&ph=\(phArg)&ad=\(adArg)&pd=\(pdArg)") else {
             printDone += 1
             printFailed += 1
             printNext()
