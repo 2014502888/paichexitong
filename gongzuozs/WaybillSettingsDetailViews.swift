@@ -384,6 +384,8 @@ struct PrinterHostSettingsView: View {
                     .foregroundColor(.secondary)
             }
             .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+            NetRuntimeSection()
         }
         .navigationTitle("打印助手")
         .navigationBarTitleDisplayMode(.inline)
