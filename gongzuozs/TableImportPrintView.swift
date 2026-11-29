@@ -125,9 +125,6 @@ struct TableImportPrintView: View {
     @State private var busy = false
     @State private var busyText = ""
     @State private var summary: TableImportSummary?
-    /// 导入后按地址查邮政分拣码的进度（0 表示没在跑）
-    @State private var fillDone = 0
-    @State private var fillTotal = 0
     @State private var alertItem: AlertItem?
     @State private var sheet: SheetKind?
 
@@ -222,10 +219,9 @@ struct TableImportPrintView: View {
                         if let idx = batch.items.firstIndex(where: { $0.id == item.id }) {
                             batch.items[idx].row = updated
                             if updated.fjCode.isEmpty {
-                                // 地址改过了，旧码作废，重查一次
+                                // 地址改过了，旧码作废；等下次打印时按新地址再查
                                 batch.items[idx].markDest = ""
                                 batch.items[idx].routeCode = ""
-                                refillRouteCode(for: item.id, row: updated)
                             } else {
                                 batch.items[idx].markDest = updated.fjCode
                             }
@@ -303,15 +299,6 @@ struct TableImportPrintView: View {
                     .font(.subheadline)
                     .foregroundColor(.primary)
             }
-
-            if fillTotal > 0 {
-                HStack(spacing: 8) {
-                    ProgressView().scaleEffect(0.8)
-                    Text("正在算分拣码 \(fillDone)/\(fillTotal)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
         } footer: {
             Text("面单类型只管没号的行；表格里已经有单号的，按单号开头自动认（9 包裹 / 1 标准 / 8 电商标快）。只支持 .xlsx。")
         }
@@ -334,94 +321,12 @@ struct TableImportPrintView: View {
                     showAllPending = false
                     pendingSelecting = false
                     selectedPending = []
-                    fillRouteCodes()
                 }
             } catch {
                 DispatchQueue.main.async {
                     busy = false
                     busyText = ""
                     alertItem = AlertItem(title: "导入失败", message: error.localizedDescription)
-                }
-            }
-        }
-    }
-
-    /// 导入后按地址逐行补邮政的分拣码 + 大头笔。
-    /// 服务端是按地址算码的（单号只是搭车），所以单号随便填也能出同一套码；
-    /// 同一个地址只查一次，查过的存本地，下次导入直接用
-    private func fillRouteCodes() {
-        let targets = batch.items.filter { !$0.printed }
-        guard !targets.isEmpty else { return }
-        let sender = store.sender
-        fillDone = 0
-        fillTotal = targets.count
-
-        Task {
-            for item in targets {
-                let addrKey = item.row.address
-                if addrKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    await MainActor.run { fillDone += 1 }
-                    continue
-                }
-                if let hit = RouteCodeCache.shared.lookup(addrKey) {
-                    await MainActor.run {
-                        if let i = batch.items.firstIndex(where: { $0.id == item.id }) {
-                            batch.items[i].routeCode = hit.routeCode
-                            batch.items[i].markDest = hit.datoubi
-                            batch.items[i].row.fjCode = hit.datoubi
-                        }
-                    }
-                } else {
-                    var entry = receiver(from: item.row)
-                    if entry.waybillNo.isEmpty {
-                        entry.waybillNo = "0000000000000"
-                    }
-                    do {
-                        let r = try await AmpWaybillService.queryRouteCode(
-                            waybillNo: entry.waybillNo, receiver: entry, sender: sender)
-                        if !r.datoubi.isEmpty {
-                            RouteCodeCache.shared.store(addrKey, routeCode: r.routeCode, datoubi: r.datoubi)
-                        }
-                        await MainActor.run {
-                            if let i = batch.items.firstIndex(where: { $0.id == item.id }) {
-                                if !r.routeCode.isEmpty { batch.items[i].routeCode = r.routeCode }
-                                if !r.datoubi.isEmpty {
-                                    batch.items[i].markDest = r.datoubi
-                                    batch.items[i].row.fjCode = r.datoubi
-                                }
-                            }
-                        }
-                    } catch {
-                        // 查不到就留着导入时按地址库算的分拣码，不影响打印
-                    }
-                }
-                await MainActor.run { fillDone += 1 }
-            }
-            await MainActor.run {
-                fillDone = 0
-                fillTotal = 0
-            }
-        }
-    }
-
-    /// 编辑里改过地址后，单独重查这一条的码
-    private func refillRouteCode(for id: UUID, row: ImportedWaybillRow) {
-        let sender = store.sender
-        Task {
-            var entry = receiver(from: row)
-            if entry.waybillNo.isEmpty { entry.waybillNo = "0000000000000" }
-            guard let r = try? await AmpWaybillService.queryRouteCode(
-                waybillNo: entry.waybillNo, receiver: entry, sender: sender) else { return }
-            if !r.datoubi.isEmpty {
-                RouteCodeCache.shared.store(row.address, routeCode: r.routeCode, datoubi: r.datoubi)
-            }
-            await MainActor.run {
-                if let i = batch.items.firstIndex(where: { $0.id == id }) {
-                    if !r.routeCode.isEmpty { batch.items[i].routeCode = r.routeCode }
-                    if !r.datoubi.isEmpty {
-                        batch.items[i].markDest = r.datoubi
-                        batch.items[i].row.fjCode = r.datoubi
-                    }
                 }
             }
         }
@@ -900,10 +805,38 @@ struct TableImportPrintView: View {
                         continue
                     }
                 } else {
+                    // 已经有单号的行：只到这一刻才按地址查一次分拣码/大头笔，
+                    // 不打印就不往服务器传地址
+                    var markDest = item.markDest
+                    var routeCode = item.routeCode
+                    if markDest.isEmpty {
+                        busyText = "正在算分拣码 \(index)/\(targets.count)"
+                        if let hit = RouteCodeCache.shared.lookup(row.address) {
+                            markDest = hit.datoubi
+                            routeCode = hit.routeCode
+                        } else {
+                            var entry = receiver(from: row)
+                            if entry.waybillNo.isEmpty { entry.waybillNo = "0000000000000" }
+                            if let r = try? await AmpWaybillService.queryRouteCode(
+                                waybillNo: entry.waybillNo, receiver: entry, sender: store.sender),
+                               !r.datoubi.isEmpty {
+                                markDest = r.datoubi
+                                routeCode = r.routeCode
+                                RouteCodeCache.shared.store(row.address, routeCode: r.routeCode, datoubi: r.datoubi)
+                            }
+                        }
+                        if let i = batch.items.firstIndex(where: { $0.id == item.id }) {
+                            if !routeCode.isEmpty { batch.items[i].routeCode = routeCode }
+                            if !markDest.isEmpty {
+                                batch.items[i].markDest = markDest
+                                batch.items[i].row.fjCode = markDest
+                            }
+                        }
+                    }
                     let rec = WaybillRecord(product: row.product,
                                             waybillNo: row.waybillNo,
-                                            routeCode: item.routeCode,
-                                            markDest: item.markDest,
+                                            routeCode: routeCode,
+                                            markDest: markDest,
                                             receiver: receiver(from: row),
                                             sender: store.sender)
                     submitted.append((item.id, rec))
