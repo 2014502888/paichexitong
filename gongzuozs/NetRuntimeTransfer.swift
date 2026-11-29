@@ -161,6 +161,9 @@ final class RuntimeDownloader: NSObject, ObservableObject, URLSessionDownloadDel
 
 final class RuntimeFileServer: ObservableObject {
 
+    /// App 级单例：切页、退到别的系统不会把网页服务断掉，115MB 传一半断掉太心疼
+    static let shared = RuntimeFileServer()
+
     @Published var running = false
     @Published var address: String?
     @Published var errorText: String?
@@ -399,7 +402,8 @@ final class RuntimeFileServer: ObservableObject {
 struct NetRuntimeSection: View {
 
     @ObservedObject private var dl = RuntimeDownloader.shared
-    @StateObject private var server = RuntimeFileServer()
+    /// 单例：切页不再把服务停掉，115MB 传到一半被断很麻烦
+    @ObservedObject private var server = RuntimeFileServer.shared
     @State private var hasFile = NetRuntimeStore.isReady
     @State private var showDeleteAsk = false
 
@@ -474,7 +478,7 @@ struct NetRuntimeSection: View {
         } header: {
             Text("Win7 运行库（.NET Framework 4.8）")
         } footer: {
-            Text("Win7 第一次打开打印助手会提示缺这个运行库。先在这下到手机上，再打开网页服务，电脑浏览器打开上面的地址下到电脑。下载期间手机别锁屏、别切到别的 App，一锁屏电脑那头就断。如果系统问是否允许访问本地网络，点允许。Win10/11 用不着这一节。")
+            Text("Win7 第一次打开打印助手会提示缺这个运行库。先在这下到手机上，再打开网页服务，电脑浏览器打开上面的地址下到电脑。下完是 121,346,568 字节（约 116 MB），电脑上右键看文件大小对不对，对不上就重新下。这个网页服务开一次就一直在，切页、回别的系统都不会断，传完记得回来点「关掉网页服务」。下载运行库期间手机别锁屏、别切到别的 App。如果系统问是否允许访问本地网络，点允许。Win10/11 用不着这一节。")
                 .foregroundColor(.secondary)
         }
         .listRowBackground(Color(UIColor.tertiarySystemBackground))
@@ -483,9 +487,6 @@ struct NetRuntimeSection: View {
         }
         .onChange(of: dl.running) { running in
             if !running { hasFile = NetRuntimeStore.isReady }
-        }
-        .onDisappear {
-            server.stop()
         }
         .alert(isPresented: $showDeleteAsk) {
             Alert(title: Text("删除运行库？"),

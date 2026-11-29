@@ -1,0 +1,300 @@
+//
+//  PrintJobCenter.swift
+//  打印任务的 App 级中枢
+//
+//  以前打印队列是 WaybillGeneratorView 的 @State：一退出页面，队列跟着页面
+//  一起没了，进度也看不见。现在挪到这里，退出页面照常一张一张往下打，
+//  进度靠顶部浮条和页面按钮两处显示。
+//
+
+import Foundation
+import UIKit
+import Combine
+
+final class PrintJobCenter: ObservableObject {
+
+    static let shared = PrintJobCenter()
+
+    /// 正在打
+    @Published private(set) var running = false
+    /// 一共几张
+    @Published private(set) var total = 0
+    /// 已经处理完几张（成功 + 失败）
+    @Published private(set) var done = 0
+    /// 失败几张
+    @Published private(set) var failedCount = 0
+    /// 当前打的是第几张（1 起）
+    @Published private(set) var current = 0
+
+    /// 这一轮跑完后的失败清单，View 拿到后弹窗给客户看；空字符串表示没有要报的
+    @Published var failureReport: String = ""
+    /// 这一轮跑完的一句话结论
+    @Published private(set) var lastResult: String = ""
+    /// 顶部浮条文字，nil 表示不显示
+    @Published private(set) var banner: String? = nil
+
+    private let work = DispatchQueue(label: "print.job.center", qos: .userInitiated)
+    private var queue: [WaybillRecord] = []
+    private var index = 0
+    private var host = ""
+
+    private init() {}
+
+    // MARK: 入口
+
+    func start(records: [WaybillRecord], host rawHost: String) {
+        let h = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !running, !records.isEmpty, !h.isEmpty else { return }
+
+        queue = records
+        host = h
+        index = 0
+        total = records.count
+        done = 0
+        failedCount = 0
+        current = 0
+        failureReport = ""
+        lastResult = ""
+        failures = []
+        running = true
+        banner = "正在打印 0/\(records.count)"
+        sendNext()
+    }
+
+    /// 客户中途不打了（剩下没发的就丢掉，已发出去的不追回）
+    func cancel() {
+        guard running else { return }
+        queue = []
+        index = 0
+        running = false
+        banner = nil
+        lastResult = "已停止，发出 \(done) 张"
+    }
+
+    // MARK: 逐张发
+
+    private func sendNext() {
+        guard index < queue.count else {
+            finish()
+            return
+        }
+
+        let record = queue[index]
+        let idx = index + 1
+        current = idx
+        banner = "正在打印 \(idx)/\(total)"
+
+        work.async { [weak self] in
+            guard let self = self else { return }
+
+            guard let image = WaybillRenderer.renderImage(record,
+                                                          index: idx,
+                                                          total: self.total,
+                                                          renderDpi: 203),
+                  let png = image.pngData(),
+                  let url = self.buildURL(record: record, idx: idx, host: self.host) else {
+                DispatchQueue.main.async {
+                    self.index += 1
+                    self.done += 1
+                    self.failedCount += 1
+                    self.failuresAdd(idx: idx, no: record.waybillNo, why: "面单渲染失败")
+                    self.sendNext()
+                }
+                return
+            }
+            self.post(png: png, url: url, record: record, idx: idx, retried: false)
+        }
+    }
+
+    private func post(png: Data, url: URL, record: WaybillRecord, idx: Int, retried: Bool) {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("image/png", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 25
+        request.httpBody = png
+
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+            guard let self = self else { return }
+
+            let code = (response as? HTTPURLResponse)?.statusCode
+            if error == nil && code == 200 {
+                DispatchQueue.main.async {
+                    self.index += 1
+                    self.done += 1
+                    self.sendNext()
+                }
+                return
+            }
+
+            // 只重试「压根没连上」这一类：电脑端明确回了状态码，说明它收到了，
+            // 再发一次就要打出重单，宁可算失败也不重发
+            if !retried && code == nil && self.isConnectionError(error) {
+                self.post(png: png, url: url, record: record, idx: idx, retried: true)
+                return
+            }
+
+            DispatchQueue.main.async {
+                self.index += 1
+                self.done += 1
+                self.failedCount += 1
+                self.failuresAdd(idx: idx, no: record.waybillNo, why: self.describe(code: code, error: error))
+                self.sendNext()
+            }
+        }.resume()
+    }
+
+    private func finish() {
+        running = false
+        banner = nil
+        let ok = done - failedCount
+        if failedCount > 0 {
+            lastResult = "打印完成 \(ok)/\(done)，\(failedCount) 张没发出去"
+            failureReport = "这 \(failedCount) 张没打出去：\n"
+                + failures.joined(separator: "\n")
+                + "\n\n处理建议：确认电脑上的打印助手开着、手机和电脑在同一网络，"
+                + "再把这几个单号补打一遍。"
+        } else {
+            lastResult = "已发送 \(done) 张到打印机"
+        }
+        queue = []
+        index = 0
+    }
+
+    // MARK: 小工具
+
+    private var failures: [String] = []
+
+    private func failuresAdd(idx: Int, no: String, why: String) {
+        failures.append("第\(idx)张 \(no.isEmpty ? "(无单号)" : no)：\(why)")
+    }
+
+    private func isConnectionError(_ error: Error?) -> Bool {
+        guard let e = error as? URLError else { return false }
+        switch e.code {
+        case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost,
+             .notConnectedToInternet, .timedOut, .dnsLookupFailed:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func describe(code: Int?, error: Error?) -> String {
+        if let code = code {
+            if code == 401 || code == 403 { return "电脑端拒绝接收（\(code)）" }
+            if code >= 500 { return "电脑端出错（\(code)）" }
+            return "电脑端返回 \(code)"
+        }
+        guard let e = error as? URLError else {
+            return error?.localizedDescription ?? "发送失败"
+        }
+        switch e.code {
+        case .timedOut: return "超时，没等到电脑回应"
+        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+            return "连不上电脑（\(host)）"
+        case .notConnectedToInternet: return "手机没联网"
+        case .networkConnectionLost: return "网络断了"
+        default: return "发送失败：\(e.localizedDescription)"
+        }
+    }
+
+    /// 拼打印请求：地址里带 & = + # % 会破坏 query，这几个都剔掉再编码
+    private func buildURL(record: WaybillRecord, idx: Int, host: String) -> URL? {
+        var enc = CharacterSet.urlQueryAllowed
+        enc.remove(charactersIn: "&=+?#%")
+
+        func q(_ s: String) -> String {
+            s.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
+        }
+
+        let sku = record.receiver.skuName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pdText = sku.isEmpty ? record.receiver.product.title : sku
+
+        return URL(string: "http://\(host)/print"
+                   + "?i=\(idx)&n=\(total)"
+                   + "&no=\(q(record.waybillNo))"
+                   + "&prov=\(q(record.receiver.prov))"
+                   + "&nm=\(q(record.receiver.name))"
+                   + "&ph=\(q(record.receiver.displayMobile))"
+                   + "&ad=\(q(record.receiver.fullAddress))"
+                   + "&pd=\(q(pdText))")
+    }
+}
+
+// MARK: - 顶部浮条
+
+/// 挂在 App 最外层：不管客户切到哪个页面，正在打印都看得见
+struct PrintBannerOverlay: View {
+    @ObservedObject private var job = PrintJobCenter.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isDark: Bool { colorScheme == .dark }
+
+    // 浅色模式：淡绿底 + 深绿字；深色模式：深绿底 + 浅绿字
+    private var bg: Color {
+        isDark
+            ? Color(red: 0.07, green: 0.22, blue: 0.14)
+            : Color(red: 0.90, green: 0.98, blue: 0.93)
+    }
+    private var edge: Color {
+        isDark
+            ? Color(red: 0.18, green: 0.52, blue: 0.34)
+            : Color(red: 0.10, green: 0.62, blue: 0.30).opacity(0.45)
+    }
+    private var txt: Color {
+        isDark
+            ? Color(red: 0.78, green: 0.98, blue: 0.86)
+            : Color(red: 0.04, green: 0.36, blue: 0.18)
+    }
+    private var bar: Color {
+        isDark ? Color(red: 0.28, green: 0.85, blue: 0.50)
+               : Color(red: 0.10, green: 0.62, blue: 0.30)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let text = job.banner {
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .scaleEffect(0.62)
+                            .tint(txt)
+                        Text(text)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(txt)
+                        Spacer(minLength: 0)
+                    }
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(edge.opacity(0.5))
+                            Capsule()
+                                .fill(bar)
+                                .frame(width: g.size.width *
+                                       (job.total > 0 ? CGFloat(job.done) / CGFloat(job.total) : 0))
+                        }
+                    }
+                    .frame(height: 3)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(bg)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(edge, lineWidth: 1)
+                        )
+                )
+                .shadow(color: Color.black.opacity(isDark ? 0.45 : 0.12),
+                        radius: 8, x: 0, y: 3)
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(.easeInOut(duration: 0.22), value: job.banner)
+        .allowsHitTesting(false)
+    }
+}

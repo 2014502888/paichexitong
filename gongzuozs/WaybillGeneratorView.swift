@@ -51,11 +51,8 @@ struct WaybillGeneratorView: View {
 
     // 批量打印进度；电脑端打印助手地址（IP:端口）
     @AppStorage("waybill.printerHost") private var printerHost = "192.168.4.101:8787"
-    @State private var printing = false
-    @State private var printTotal = 0
-    @State private var printDone = 0
-    @State private var printQueue: [ReceiverEntry] = []
-    @State private var printFailed = 0
+    /// 打印队列挪到 App 级单例了，退出页面照常往下打，进度在顶部浮条也能看见
+    @ObservedObject private var job = PrintJobCenter.shared
 
     // 已生成区默认只显示 3 条
     @State private var showAllGenerated = false
@@ -180,6 +177,17 @@ struct WaybillGeneratorView: View {
                     Button("导出 PDF") { exportPDF(record) }
                 }
                 Button("取消", role: .cancel) { exportRecord = nil }
+            }
+            // 打印跑完：先弹失败清单（有的话），再给一句话结论
+            .onChange(of: job.failureReport) { report in
+                guard !report.isEmpty else { return }
+                alertText = report
+                showAlert = true
+                job.failureReport = ""
+            }
+            .onChange(of: job.lastResult) { text in
+                guard !text.isEmpty else { return }
+                showToast(text)
             }
             .alert(isPresented: $showAlert) {
                 Alert(title: Text("提示"), message: Text(alertText), dismissButton: .default(Text("好")))
@@ -607,7 +615,7 @@ struct WaybillGeneratorView: View {
             Button {
                 printSelected()
             } label: {
-                Text(printing ? "正在打印 \(printDone)/\(printTotal)" : "打印选中（\(selectedGenerated.count)）")
+                Text(job.running ? "正在打印 \(job.done)/\(job.total)" : "打印选中（\(selectedGenerated.count)）")
                     .font(.subheadline)
                     .fontWeight(.semibold)
                     .lineLimit(1)
@@ -624,81 +632,18 @@ struct WaybillGeneratorView: View {
     }
 
     private var printEnabled: Bool {
-        !selectedGenerated.isEmpty && !printing && !batchRunning
+        !selectedGenerated.isEmpty && !job.running && !batchRunning
     }
 
     // MARK: 打印
 
-    /// 逐条渲染成 PNG，POST 给电脑端的打印助手；一条一条来，打一张取一张
+    /// 交给 App 级打印中枢：逐条渲染成 PNG，POST 给电脑端打印助手，一张一张来
     private func printSelected() {
         guard printEnabled else { return }
         let targets = generatedReceivers.filter { selectedGenerated.contains($0.id) }
         guard !targets.isEmpty else { return }
-        printQueue = targets
-        printTotal = targets.count
-        printDone = 0
-        printFailed = 0
-        printing = true
-        printNext()
-    }
-
-    private func printNext() {
-        guard !printQueue.isEmpty else {
-            printing = false
-            let total = printTotal
-            let failed = printFailed
-            if failed > 0 {
-                showToast("打印完成 \(total - failed)/\(total)，\(failed) 张没发出去")
-            } else {
-                showToast("已发送 \(total) 张到打印机")
-            }
-            return
-        }
-
-        let receiver = printQueue.removeFirst()
-        let record = makeRecord(receiver)
-
-        // 把「第几张 / 共几张」一起发给电脑端，助手按真实批次结算，
-        // 不再靠时间间隔猜；中途卡纸也不会把一批劈成两批。
-        // 再带上单号、省份和收件人信息：汇总表要用，几百字节，对打印速度没有可感影响
-        let host = printerHost.trimmingCharacters(in: .whitespaces)
-        let idx = printDone + 1
-        // 地址里万一有 & = + # 会破坏 query，先剔掉这几个
-        var enc = CharacterSet.urlQueryAllowed
-        enc.remove(charactersIn: "&=+?#")
-        let noArg = record.waybillNo.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
-        let provArg = record.receiver.prov.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
-        // 汇总表要的四项：收件人、电话、完整地址、产品。几百字节，对打印速度没有可感影响
-        let nmArg = record.receiver.name.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
-        let phArg = record.receiver.displayMobile.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
-        let adArg = record.receiver.fullAddress.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
-        let sku = record.receiver.skuName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pdText = sku.isEmpty ? record.receiver.product.title : sku
-        let pdArg = pdText.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
-        guard let image = WaybillRenderer.renderImage(record, index: idx, total: printTotal, renderDpi: 203),
-              let png = image.pngData(),
-              let url = URL(string: "http://\(host)/print?i=\(idx)&n=\(printTotal)&no=\(noArg)&prov=\(provArg)&nm=\(nmArg)&ph=\(phArg)&ad=\(adArg)&pd=\(pdArg)") else {
-            printDone += 1
-            printFailed += 1
-            printNext()
-            return
-        }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("image/png", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 25
-        request.httpBody = png
-
-        URLSession.shared.dataTask(with: request) { _, response, error in
-            DispatchQueue.main.async {
-                printDone += 1
-                if error != nil || (response as? HTTPURLResponse)?.statusCode != 200 {
-                    printFailed += 1
-                }
-                printNext()
-            }
-        }.resume()
+        let records = targets.map { makeRecord($0) }
+        job.start(records: records, host: printerHost.trimmingCharacters(in: .whitespaces))
     }
 
     /// 底部条按钮：危险操作用红底

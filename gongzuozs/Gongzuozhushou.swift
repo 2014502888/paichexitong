@@ -7,7 +7,11 @@ struct Gongzuozhushou: App {
 
     var body: some Scene {
         WindowGroup {
-            GongzuozhushouMainView()
+            ZStack(alignment: .top) {
+                GongzuozhushouMainView()
+                // 打印中浮条：不管在哪个页面都露在最上面
+                PrintBannerOverlay()
+            }
         }
     }
 }
