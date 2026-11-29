@@ -251,6 +251,11 @@ struct TableImportPrintView: View {
             .onChange(of: job.running) { running in
                 if !running, !submittedIds.isEmpty { finishSubmitted() }
             }
+            .onChange(of: job.failureReport) { report in
+                guard !report.isEmpty else { return }
+                alertItem = AlertItem(title: "打印失败", message: report)
+                job.failureReport = ""
+            }
             .navigationViewStyle(.stack)
         }
     }
@@ -772,10 +777,21 @@ struct TableImportPrintView: View {
         guard !targets.isEmpty else { return }
 
         busy = true
-        busyText = "正在取号 0/\(targets.count)"
+        busyText = "正在检查打印助手…"
         batch.suspended = true
 
         Task { @MainActor in
+            let host = printerHost.trimmingCharacters(in: .whitespaces)
+            let live = await PrintJobCenter.reachable(host: host)
+            guard live else {
+                busy = false
+                busyText = ""
+                batch.flush()
+                alertItem = AlertItem(title: "连不上打印助手",
+                                      message: "电脑上的打印助手没开，或者手机和电脑不在同一个网络。\n\n打印助手地址：\(host)")
+                return
+            }
+            busyText = "正在取号 0/\(targets.count)"
             var submitted: [(id: UUID, rec: WaybillRecord)] = []
             var skipped: [String] = []
             var index = 0
@@ -869,7 +885,6 @@ struct TableImportPrintView: View {
             printedSelecting = false
             selectedPrinted = []
 
-            let host = printerHost.trimmingCharacters(in: .whitespaces)
             job.start(records: submitted.map { $0.rec }, host: host)
             if !job.running {
                 // 地址为空、打印中枢正在忙等原因没起来，别把行卡在「正在打印」

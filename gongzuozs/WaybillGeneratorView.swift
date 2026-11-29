@@ -200,6 +200,8 @@ struct WaybillGeneratorView: View {
             // 打印跑完：先弹失败清单（有的话），再给一句话结论
             .onChange(of: job.failureReport) { report in
                 guard !report.isEmpty else { return }
+                // 表格导入打印页开着的时候由它自己弹，不然这里先清掉那边就收不到了
+                guard activeSheet == nil else { return }
                 alertText = report
                 showAlert = true
                 job.failureReport = ""
@@ -671,10 +673,6 @@ struct WaybillGeneratorView: View {
 
         // 已经有单号但还没码的行，打印前按地址查一次；不打印就不往服务器传地址
         let needFill = targets.filter { $0.markDest.isEmpty && !$0.waybillNo.isEmpty }
-        guard !needFill.isEmpty else {
-            job.start(records: targets.map { makeRecord($0) }, host: host)
-            return
-        }
 
         batchTotal = needFill.count
         batchDone = 0
@@ -682,6 +680,16 @@ struct WaybillGeneratorView: View {
         store.saveSuspended = true
 
         Task { @MainActor in
+            // 先确认电脑上的打印助手在不在，不在就直接提示，不要发一整批全失败
+            guard await PrintJobCenter.reachable(host: host) else {
+                batchRunning = false
+                store.saveSuspended = false
+                store.flushReceivers()
+                alertText = "连不上电脑上的打印助手（\(host)）。\n确认电脑上的打印助手开着，手机和电脑同一个网络。"
+                showAlert = true
+                return
+            }
+
             for (i, item) in needFill.enumerated() {
                 let key = item.prov + item.city + item.county + item.address
                 if let hit = RouteCodeCache.shared.lookup(key) {
@@ -698,7 +706,7 @@ struct WaybillGeneratorView: View {
                         store.receivers[idx].markDest = r.datoubi
                     }
                 }
-                    batchDone = i + 1
+                batchDone = i + 1
             }
             batchRunning = false
             store.saveSuspended = false

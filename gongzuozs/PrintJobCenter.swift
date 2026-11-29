@@ -41,6 +41,24 @@ final class PrintJobCenter: ObservableObject {
 
     private init() {}
 
+    // MARK: 打印前探活
+
+    /// 打之前先确认电脑上的打印助手在不在：
+    /// 不先探一次，一整批发出去全是「连不上电脑」，客户只看到浮条闪一下就没了
+    static func reachable(host rawHost: String) async -> Bool {
+        let h = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty, let url = URL(string: "http://\(h)/") else { return false }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 4
+        request.httpMethod = "GET"
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            return (response as? HTTPURLResponse) != nil
+        } catch {
+            return false
+        }
+    }
+
     // MARK: 入口
 
     func start(records: [WaybillRecord], host rawHost: String) {
