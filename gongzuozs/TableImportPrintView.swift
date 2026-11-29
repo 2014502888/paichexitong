@@ -171,19 +171,6 @@ struct TableImportPrintView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) { bottomBar }
-            .fileImporter(
-                isPresented: $isPickerPresented,
-                allowedContentTypes: [UTType(filenameExtension: "xlsx") ?? .data],
-                allowsMultipleSelection: false
-            ) { result in
-                isPickerPresented = false
-                switch result {
-                case .success(let urls):
-                    if let url = urls.first { importFile(url) }
-                case .failure(let error):
-                    alertItem = AlertItem(title: "没选到文件", message: error.localizedDescription)
-                }
-            }
             .sheet(item: $sheet) { kind in
                 switch kind {
                 case .editor(let item):
@@ -210,14 +197,17 @@ struct TableImportPrintView: View {
         }
     }
 
-    @State private var isPickerPresented = false
-
     // MARK: 导入
 
     private var importSection: some View {
         Section {
             Button {
-                isPickerPresented = true
+                // 从最顶层直接弹系统选择器，不走 sheet：包在 sheet 里点行常常没反应
+                TableXLSXPicker.present { url in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        importFile(url)
+                    }
+                }
             } label: {
                 HStack(spacing: 8) {
                     Label("导入表格", systemImage: "square.and.arrow.down")
@@ -244,8 +234,9 @@ struct TableImportPrintView: View {
                     }
                 }
             } label: {
-                HStack {
-                    Text("面单类型")
+                HStack(spacing: 8) {
+                    Label("面单类型", systemImage: "shippingbox")
+                        .foregroundColor(.primary)
                     Spacer()
                     Text(chosenProduct.title).foregroundColor(.blue)
                     Image(systemName: "chevron.up.chevron.down")
@@ -1260,5 +1251,61 @@ struct TableImportEditorView: View {
 
         onSave(r)
         presentationMode.wrappedValue.dismiss()
+    }
+}
+
+// MARK: - 文件选择（只让选 .xlsx）
+
+/// 直接从 key window 顶层 present，包在 SwiftUI sheet 里的 document picker 点行不触发代理
+struct TableXLSXPicker {
+
+    private static var keepAlive: Coordinator?
+
+    static func present(onPick: @escaping (URL) -> Void) {
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first,
+              let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first,
+              let root = window.rootViewController else { return }
+
+        var top = root
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+
+        // 不限定成 xlsx 的 UTType：限定太窄时系统里看得见文件但点了不响应。
+        // 放开成任意文件，选完再按扩展名判断，不是 xlsx 就给中文提示
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+        picker.allowsMultipleSelection = false
+
+        let coordinator = Coordinator(onPick: { url in
+            TableXLSXPicker.keepAlive = nil
+            onPick(url)
+        }, onCancel: {
+            TableXLSXPicker.keepAlive = nil
+        })
+        TableXLSXPicker.keepAlive = coordinator
+        picker.delegate = coordinator
+
+        top.present(picker, animated: true)
+    }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let onPick: (URL) -> Void
+        private let onCancel: () -> Void
+
+        init(onPick: @escaping (URL) -> Void, onCancel: @escaping () -> Void) {
+            self.onPick = onPick
+            self.onCancel = onCancel
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard let url = urls.first else { return }
+            onPick(url)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onCancel()
+        }
     }
 }
