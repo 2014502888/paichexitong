@@ -1204,7 +1204,7 @@ struct TableImportPrintView: View {
     }
 }
 
-// MARK: - 编辑：为什么不全 + 改省市区
+// MARK: - 编辑：地址解析 + 改省市区
 
 struct TableImportEditorView: View {
     @State private var row: ImportedWaybillRow
@@ -1253,7 +1253,7 @@ struct TableImportEditorView: View {
                             .foregroundColor(.green)
                     }
                 } header: {
-                    Text("为什么不全")
+                    Text("地址解析")
                 }
 
                 Section {
