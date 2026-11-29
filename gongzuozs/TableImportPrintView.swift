@@ -1256,7 +1256,7 @@ struct TableImportEditorView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         } else if !row.hasNumber && !row.hasValidMobile {
-                            Text("手机号不是 11 位，要完整的手机号")
+                            Text("该条电话不全，补齐正确电话")
                                 .font(.footnote)
                                 .foregroundColor(.red)
                                 .lineLimit(1)
