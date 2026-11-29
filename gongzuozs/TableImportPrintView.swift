@@ -1238,16 +1238,16 @@ struct TableImportEditorView: View {
                     Text("拆出来：省「\(row.prov.isEmpty ? "空" : row.prov)」市「\(row.city.isEmpty ? "空" : row.city)」区县「\(row.county.isEmpty ? "空" : row.county)」")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    if row.isIncomplete {
-                        Text("缺：\(row.missing.joined(separator: "、"))")
-                            .font(.caption)
-                            .foregroundColor(.red)
-                    }
                 } header: {
                     HStack(spacing: 8) {
                         Text("地址解析")
                         Spacer(minLength: 6)
-                        if row.hasNumber {
+                        // 地址/信息不全优先提示，补齐后自动回到单号状态
+                        if row.isIncomplete {
+                            Text("该条地址不全，要正确的地址")
+                                .font(.footnote)
+                                .foregroundColor(.red)
+                        } else if row.hasNumber {
                             Text("该条已有单号，按原单号打印")
                                 .font(.footnote)
                                 .foregroundColor(.green)
