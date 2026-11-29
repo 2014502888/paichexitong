@@ -75,6 +75,7 @@ struct WaybillGeneratorView: View {
         case receiver(ReceiverEntry)
         case preview([WaybillRecord], Int)
         case recognize
+        case tableImport
         case settings
 
         var id: String {
@@ -85,6 +86,8 @@ struct WaybillGeneratorView: View {
                 return "preview-\(records.map { $0.waybillNo }.joined(separator: "-"))-\(index)"
             case .recognize:
                 return "recognize"
+            case .tableImport:
+                return "tableImport"
             case .settings:
                 return "settings"
             }
@@ -167,6 +170,8 @@ struct WaybillGeneratorView: View {
                     RecognizeSheet { entries in
                         store.receivers.append(contentsOf: entries)
                     }
+                case .tableImport:
+                    TableImportPrintView()
                 case .settings:
                     WaybillSettingsView(sender: $store.sender)
                 }
@@ -214,6 +219,11 @@ struct WaybillGeneratorView: View {
                 activeSheet = .recognize
             } label: {
                 Label("批量粘贴识别", systemImage: "doc.on.clipboard")
+            }
+            Button {
+                activeSheet = .tableImport
+            } label: {
+                Label("表格导入打印", systemImage: "tablecells")
             }
         }
     }

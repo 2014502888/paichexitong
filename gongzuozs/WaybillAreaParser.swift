@@ -145,7 +145,16 @@ final class WaybillAreaParser {
         if provCode.isEmpty {
             for p in provinces {
                 let short = shortName(p.name)
-                if !short.isEmpty && text.hasPrefix(short) {
+                guard !short.isEmpty else { continue }
+                // 「广西省」这种把简称加「省」的写法，得把「省」一起吞掉，
+                // 不然剩下的「省南宁市…」会让后面的市匹配全部失败
+                if text.hasPrefix(short + "省") {
+                    result.prov = p.name
+                    provCode = p.code
+                    text = String(text.dropFirst(short.count + 1))
+                    break
+                }
+                if text.hasPrefix(short) {
                     result.prov = p.name
                     provCode = p.code
                     text = String(text.dropFirst(short.count))

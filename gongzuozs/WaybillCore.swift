@@ -165,11 +165,18 @@ struct ReceiverEntry: Codable, Identifiable, Equatable {
         return mobile
     }
 
+    /// 手机必须是完整的 11 位（1 开头）。平台给的脱敏号「135********」
+    /// 只有前 3 位，不算有手机：取号接口不认，取号也会失败
+    var hasValidMobile: Bool {
+        let m = mobile.trimmingCharacters(in: .whitespacesAndNewlines)
+        return m.range(of: "^1[3-9]\\d{9}$", options: .regularExpression) != nil
+    }
+
     /// 取号必填：姓名、手机、省市区（三项都要）、详细地址。
     /// 生成按钮置灰、批量勾选、接口校验三处共用这一个判断
     var isReadyToTake: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !mobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && hasValidMobile
             && !prov.isEmpty && !city.isEmpty && !county.isEmpty
             && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

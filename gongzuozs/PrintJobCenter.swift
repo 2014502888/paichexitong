@@ -208,8 +208,9 @@ final class PrintJobCenter: ObservableObject {
             s.addingPercentEncoding(withAllowedCharacters: enc) ?? ""
         }
 
-        let sku = record.receiver.skuName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pdText = sku.isEmpty ? record.receiver.product.title : sku
+        // pd 只传面单类型（快递包裹/标准快递/电商标快）；内件单独走 nj，
+        // 电脑端汇总表里「产品」和「内件」是两列，不再混着记
+        let inner = record.receiver.skuName.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return URL(string: "http://\(host)/print"
                    + "?i=\(idx)&n=\(total)"
@@ -218,7 +219,8 @@ final class PrintJobCenter: ObservableObject {
                    + "&nm=\(q(record.receiver.name))"
                    + "&ph=\(q(record.receiver.displayMobile))"
                    + "&ad=\(q(record.receiver.fullAddress))"
-                   + "&pd=\(q(pdText))")
+                   + "&pd=\(q(record.receiver.product.title))"
+                   + "&nj=\(q(inner))")
     }
 }
 
