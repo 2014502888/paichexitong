@@ -221,7 +221,14 @@ struct TableImportPrintView: View {
                     TableImportEditorView(row: item.row) { updated in
                         if let idx = batch.items.firstIndex(where: { $0.id == item.id }) {
                             batch.items[idx].row = updated
-                            batch.items[idx].markDest = updated.fjCode
+                            if updated.fjCode.isEmpty {
+                                // 地址改过了，旧码作废，重查一次
+                                batch.items[idx].markDest = ""
+                                batch.items[idx].routeCode = ""
+                                refillRouteCode(for: item.id, row: updated)
+                            } else {
+                                batch.items[idx].markDest = updated.fjCode
+                            }
                         }
                     }
                 case .preview(let records, let index):
@@ -320,9 +327,7 @@ struct TableImportPrintView: View {
                 let out = try WaybillTableImporter.load(url: url, product: product)
                 DispatchQueue.main.async {
                     batch.removeUnprinted()
-                    batch.items.append(contentsOf: out.rows.map {
-                        TableImportItem(row: $0, markDest: $0.fjCode)
-                    })
+                    batch.items.append(contentsOf: out.rows.map { TableImportItem(row: $0) })
                     summary = out.summary
                     busy = false
                     busyText = ""
@@ -395,6 +400,29 @@ struct TableImportPrintView: View {
             await MainActor.run {
                 fillDone = 0
                 fillTotal = 0
+            }
+        }
+    }
+
+    /// 编辑里改过地址后，单独重查这一条的码
+    private func refillRouteCode(for id: UUID, row: ImportedWaybillRow) {
+        let sender = store.sender
+        Task {
+            var entry = receiver(from: row)
+            if entry.waybillNo.isEmpty { entry.waybillNo = "0000000000000" }
+            guard let r = try? await AmpWaybillService.queryRouteCode(
+                waybillNo: entry.waybillNo, receiver: entry, sender: sender) else { return }
+            if !r.datoubi.isEmpty {
+                RouteCodeCache.shared.store(row.address, routeCode: r.routeCode, datoubi: r.datoubi)
+            }
+            await MainActor.run {
+                if let i = batch.items.firstIndex(where: { $0.id == id }) {
+                    if !r.routeCode.isEmpty { batch.items[i].routeCode = r.routeCode }
+                    if !r.datoubi.isEmpty {
+                        batch.items[i].markDest = r.datoubi
+                        batch.items[i].row.fjCode = r.datoubi
+                    }
+                }
             }
         }
     }
@@ -1374,10 +1402,10 @@ struct TableImportEditorView: View {
         }
         r.detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // 手改了省市区就重算一遍分拣码，不然还是导入时那个
-        let fj = RouteCodeIndex.shared.resolve(r.prov + r.city + r.county + r.detail)
-        r.fjCode = (r.product == .standard) ? fj.emsCode : fj.kbCode
-        if r.fjCode.isEmpty { r.fjCode = fj.kbCode }
+        // 手改了省市区就清掉旧的分拣码，交给接口按新地址重算
+        if r.prov != row.prov || r.city != row.city || r.county != row.county || r.detail != row.detail {
+            r.fjCode = ""
+        }
 
         onSave(r)
         presentationMode.wrappedValue.dismiss()

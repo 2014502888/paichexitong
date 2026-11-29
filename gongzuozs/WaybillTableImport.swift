@@ -170,14 +170,12 @@ enum WaybillTableImporter {
                 continue
             }
 
-            // 地址识别走 yzjddy 那套「包含匹配」，只到市也能出分拣码
+            // 地址识别走 yzjddy 那套「包含匹配」，只到市也能认出来
             let area = index.resolve(r.address)
             r.prov = area.prov
             r.city = area.city
             r.county = area.county
             r.detail = area.detail
-            r.fjCode = (r.product == .standard) ? area.emsCode : area.kbCode
-            if r.fjCode.isEmpty { r.fjCode = area.kbCode }
 
             // 地址里压根没写省市区、只写了详细地址时，detail 会等于原文；这算不全
             rows.append(r)
