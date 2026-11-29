@@ -55,6 +55,48 @@ final class TableImportBatchStore: ObservableObject {
     }
 }
 
+// MARK: - 地址 → 分拣码缓存
+
+/// 同一个地址的分拣码只查一次，查过的存本地
+final class RouteCodeCache {
+    static let shared = RouteCodeCache()
+
+    struct Hit {
+        var routeCode = ""
+        var datoubi = ""
+    }
+
+    private let key = "waybill.routeCodeCache.v1"
+    private var map: [String: [String]] = [:]
+
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: key),
+           let decoded = try? JSONDecoder().decode([String: [String]].self, from: data) {
+            map = decoded
+        }
+    }
+
+    func lookup(_ addr: String) -> Hit? {
+        guard let v = map[norm(addr)], v.count >= 2 else { return nil }
+        var hit = Hit()
+        hit.routeCode = v[0]
+        hit.datoubi = v[1]
+        return hit
+    }
+
+    func store(_ addr: String, routeCode: String, datoubi: String) {
+        map[norm(addr)] = [routeCode, datoubi]
+        if let data = try? JSONEncoder().encode(map) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    private func norm(_ s: String) -> String {
+        s.replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "　", with: "")
+    }
+}
+
 // MARK: - 取号前置条件
 
 extension ImportedWaybillRow {
@@ -83,6 +125,9 @@ struct TableImportPrintView: View {
     @State private var busy = false
     @State private var busyText = ""
     @State private var summary: TableImportSummary?
+    /// 导入后按地址查邮政分拣码的进度（0 表示没在跑）
+    @State private var fillDone = 0
+    @State private var fillTotal = 0
     @State private var alertItem: AlertItem?
     @State private var sheet: SheetKind?
 
@@ -251,6 +296,15 @@ struct TableImportPrintView: View {
                     .font(.subheadline)
                     .foregroundColor(.primary)
             }
+
+            if fillTotal > 0 {
+                HStack(spacing: 8) {
+                    ProgressView().scaleEffect(0.8)
+                    Text("正在算分拣码 \(fillDone)/\(fillTotal)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
         } footer: {
             Text("面单类型只管没号的行；表格里已经有单号的，按单号开头自动认（9 包裹 / 1 标准 / 8 电商标快）。只支持 .xlsx。")
         }
@@ -275,6 +329,7 @@ struct TableImportPrintView: View {
                     showAllPending = false
                     pendingSelecting = false
                     selectedPending = []
+                    fillRouteCodes()
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -282,6 +337,64 @@ struct TableImportPrintView: View {
                     busyText = ""
                     alertItem = AlertItem(title: "导入失败", message: error.localizedDescription)
                 }
+            }
+        }
+    }
+
+    /// 导入后按地址逐行补邮政的分拣码 + 大头笔。
+    /// 服务端是按地址算码的（单号只是搭车），所以单号随便填也能出同一套码；
+    /// 同一个地址只查一次，查过的存本地，下次导入直接用
+    private func fillRouteCodes() {
+        let targets = batch.items.filter { !$0.printed }
+        guard !targets.isEmpty else { return }
+        let sender = store.sender
+        fillDone = 0
+        fillTotal = targets.count
+
+        Task {
+            for item in targets {
+                let addrKey = item.row.address
+                if addrKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    await MainActor.run { fillDone += 1 }
+                    continue
+                }
+                if let hit = RouteCodeCache.shared.lookup(addrKey) {
+                    await MainActor.run {
+                        if let i = batch.items.firstIndex(where: { $0.id == item.id }) {
+                            batch.items[i].routeCode = hit.routeCode
+                            batch.items[i].markDest = hit.datoubi
+                            batch.items[i].row.fjCode = hit.datoubi
+                        }
+                    }
+                } else {
+                    var entry = receiver(from: item.row)
+                    if entry.waybillNo.isEmpty {
+                        entry.waybillNo = "0000000000000"
+                    }
+                    do {
+                        let r = try await AmpWaybillService.queryRouteCode(
+                            waybillNo: entry.waybillNo, receiver: entry, sender: sender)
+                        if !r.datoubi.isEmpty {
+                            RouteCodeCache.shared.store(addrKey, routeCode: r.routeCode, datoubi: r.datoubi)
+                        }
+                        await MainActor.run {
+                            if let i = batch.items.firstIndex(where: { $0.id == item.id }) {
+                                if !r.routeCode.isEmpty { batch.items[i].routeCode = r.routeCode }
+                                if !r.datoubi.isEmpty {
+                                    batch.items[i].markDest = r.datoubi
+                                    batch.items[i].row.fjCode = r.datoubi
+                                }
+                            }
+                        }
+                    } catch {
+                        // 查不到就留着导入时按地址库算的分拣码，不影响打印
+                    }
+                }
+                await MainActor.run { fillDone += 1 }
+            }
+            await MainActor.run {
+                fillDone = 0
+                fillTotal = 0
             }
         }
     }
