@@ -176,7 +176,7 @@ struct WaybillGeneratorView: View {
                 case .receiver(let draft):
                     ReceiverEditorView(receiver: draft) { saved in
                         upsertReceiver(saved)
-                        backfillRouteCode(for: saved)
+                        // 分拣码统一放到打印前再查，保存时不联网
                     }
                 case .preview(let records, let index):
                     WaybillPreviewView(records: records, startIndex: index)
@@ -666,8 +666,47 @@ struct WaybillGeneratorView: View {
         guard printEnabled else { return }
         let targets = generatedReceivers.filter { selectedGenerated.contains($0.id) }
         guard !targets.isEmpty else { return }
-        let records = targets.map { makeRecord($0) }
-        job.start(records: records, host: printerHost.trimmingCharacters(in: .whitespaces))
+        let host = printerHost.trimmingCharacters(in: .whitespaces)
+        let sender = store.sender
+
+        // 已经有单号但还没码的行，打印前按地址查一次；不打印就不往服务器传地址
+        let needFill = targets.filter { $0.markDest.isEmpty && !$0.waybillNo.isEmpty }
+        guard !needFill.isEmpty else {
+            job.start(records: targets.map { makeRecord($0) }, host: host)
+            return
+        }
+
+        batchTotal = needFill.count
+        batchDone = 0
+        batchRunning = true
+
+        Task { @MainActor in
+            for (i, item) in needFill.enumerated() {
+                let key = item.prov + item.city + item.county + item.address
+                if let hit = RouteCodeCache.shared.lookup(key) {
+                    if let idx = store.receivers.firstIndex(where: { $0.id == item.id }) {
+                        store.receivers[idx].routeCode = hit.routeCode
+                        store.receivers[idx].markDest = hit.datoubi
+                    }
+                } else if let r = try? await AmpWaybillService.queryRouteCode(
+                    waybillNo: item.waybillNo, receiver: item, sender: sender),
+                          !r.datoubi.isEmpty {
+                    RouteCodeCache.shared.store(key, routeCode: r.routeCode, datoubi: r.datoubi)
+                    if let idx = store.receivers.firstIndex(where: { $0.id == item.id }) {
+                        if !r.routeCode.isEmpty { store.receivers[idx].routeCode = r.routeCode }
+                        store.receivers[idx].markDest = r.datoubi
+                    }
+                }
+                batchDone = i + 1
+            }
+            batchRunning = false
+
+            // 用补过码的最新数据重造面单
+            let latest = targets.map { t in
+                store.receivers.first(where: { $0.id == t.id }) ?? t
+            }
+            job.start(records: latest.map { makeRecord($0) }, host: host)
+        }
     }
 
     /// 底部条按钮：危险操作用红底
@@ -811,26 +850,6 @@ struct WaybillGeneratorView: View {
             store.receivers[idx] = receiver
         } else {
             store.receivers.append(receiver)
-        }
-    }
-
-    /// 手填单号保存后，拿单号 + 收件地址补查一次分拣码（010003）
-    /// 地址不全就先不查，等补完信息再保存会再触发；查不到就留空，不影响保存
-    private func backfillRouteCode(for entry: ReceiverEntry) {
-        let no = entry.waybillNo.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !no.isEmpty, entry.routeCode.isEmpty, entry.isReadyToTake else { return }
-        Task { @MainActor in
-            do {
-                let result = try await AmpWaybillService.queryRouteCode(
-                    waybillNo: no, receiver: entry, sender: store.sender)
-                guard !result.routeCode.isEmpty else { return }
-                if let idx = store.receivers.firstIndex(where: { $0.id == entry.id }) {
-                    store.receivers[idx].routeCode = result.routeCode
-                    store.receivers[idx].markDest = result.datoubi
-                }
-            } catch {
-                // 单号不属于本网点、地址匹配不上、网络异常等，都保持空白
-            }
         }
     }
 
