@@ -12,6 +12,7 @@ import SwiftUI
 import UIKit
 import PDFKit
 import UniformTypeIdentifiers
+import Combine
 
 // MARK: - 批次数据
 
@@ -37,6 +38,11 @@ final class TableImportBatchStore: ObservableObject {
     /// 批量取号/算码期间挂起存盘，不然每改一条就把整份列表编码写一次
     var suspended = false
 
+    /// 本轮已经交给打印中枢的行 id。放在 store 而不是页面里：
+    /// 客户打印中途关掉表格页，页面状态就没了，这些行永远不会被标「已打印」，下次容易重复打
+    private var pendingSubmittedIds: [UUID] = []
+    private var jobSink: AnyCancellable?
+
     private init() {
         if let data = UserDefaults.standard.data(forKey: key),
            let decoded = try? JSONDecoder().decode([TableImportItem].self, from: data) {
@@ -44,6 +50,53 @@ final class TableImportBatchStore: ObservableObject {
         } else {
             items = []
         }
+        // 打印结束由 store 统一收尾，页面还在不在都能落标记
+        jobSink = PrintJobCenter.shared.$running
+            .receive(on: RunLoop.main)
+            .sink { [weak self] running in
+                guard let self = self,
+                      !running,
+                      !self.pendingSubmittedIds.isEmpty else { return }
+                self.finishSubmitted()
+            }
+    }
+
+    func resetSubmitted() {
+        pendingSubmittedIds = []
+    }
+
+    func noteSubmitted(_ id: UUID) {
+        pendingSubmittedIds.append(id)
+    }
+
+    private func finishSubmitted() {
+        let ids = pendingSubmittedIds
+        pendingSubmittedIds = []
+        let failed = Self.failedNos(in: PrintJobCenter.shared.failureReport)
+        // 逐条改会逐条整表编码，这里同样挂起，最后落一次
+        suspended = true
+        for i in items.indices where ids.contains(items[i].id) {
+            let no = items[i].row.waybillNo
+            if failed.isEmpty || !failed.contains(no) {
+                items[i].printed = true
+                items[i].printedAt = Date()
+            }
+        }
+        suspended = false
+        flush()
+    }
+
+    /// 从失败清单里抠出没打出去的单号，形如「第3张 9841242812233：连不上电脑」
+    private static func failedNos(in report: String) -> Set<String> {
+        var set = Set<String>()
+        for line in report.split(separator: "\n") {
+            guard let colon = line.lastIndex(of: "：") else { continue }
+            let head = line[line.startIndex..<colon]
+            guard let space = head.lastIndex(of: " ") else { continue }
+            let no = String(head[head.index(after: space)...]).trimmingCharacters(in: .whitespaces)
+            if !no.isEmpty && no != "(无单号)" { set.insert(no) }
+        }
+        return set
     }
 
     private func save() {
@@ -148,9 +201,6 @@ struct TableImportPrintView: View {
     @State private var selectedPrinted: Set<UUID> = []
     @State private var showAllPrinted = false
 
-    /// 已经交给打印中枢、还没算账的那批
-    @State private var submittedIds: [UUID] = []
-
     @State private var deleteRequest: DeleteRequest?
 
     @State private var toastText: String?
@@ -248,13 +298,12 @@ struct TableImportPrintView: View {
             }
             .overlay { deleteConfirmOverlay }
             .overlay(alignment: .bottom) { toastView }
-            .onChange(of: job.running) { running in
-                if !running, !submittedIds.isEmpty { finishSubmitted() }
-            }
+            // 打印结束后的「已打印」标记由 TableImportBatchStore 统一收尾：
+            // 页面被关掉时这边已经销毁，只有 store 还活着
             .onChange(of: job.failureReport) { report in
                 guard !report.isEmpty else { return }
                 alertItem = AlertItem(title: "打印失败", message: report)
-                job.failureReport = ""
+                // 不清 failureReport，store 还要靠它区分哪几行真没打出去
             }
             .navigationViewStyle(.stack)
         }
@@ -821,7 +870,7 @@ struct TableImportPrintView: View {
                 return
             }
 
-            submittedIds = []
+            batch.resetSubmitted()
             var index = 0
 
             for item in planned {
@@ -838,23 +887,33 @@ struct TableImportPrintView: View {
                         let result = try await PostalWaybillService.take(
                             product: row.product, sender: store.sender, receiver: entry)
                         row.waybillNo = result.waybillNo
+                        // 接口没给码时退回这批已有的码，别把面单上的大头笔印空
+                        var routeCode = result.routeCode
+                        var markDest = result.markDestinationCode
                         if let i = batch.items.firstIndex(where: { $0.id == item.id }) {
+                            if routeCode.isEmpty { routeCode = batch.items[i].routeCode }
+                            if markDest.isEmpty { markDest = batch.items[i].markDest }
                             batch.items[i].row = row
-                            batch.items[i].routeCode = result.routeCode
-                            // 接口没给大头笔就留着按地址库算的分拣码
-                            if !result.markDestinationCode.isEmpty {
-                                batch.items[i].markDest = result.markDestinationCode
+                            if !routeCode.isEmpty { batch.items[i].routeCode = routeCode }
+                            if !markDest.isEmpty {
+                                batch.items[i].markDest = markDest
+                                batch.items[i].row.fjCode = markDest
                             }
                         }
                         let rec = WaybillRecord(product: row.product,
                                                 waybillNo: result.waybillNo,
-                                                routeCode: result.routeCode,
-                                                markDest: result.markDestinationCode,
+                                                routeCode: routeCode,
+                                                markDest: markDest,
                                                 receiver: receiver(from: row),
                                                 sender: store.sender)
-                        if job.append(rec) { submittedIds.append(item.id) }
+                        if job.append(rec) { batch.noteSubmitted(item.id) }
                     } catch {
                         skipped.append("第 \(row.sheetRow) 行：\(error.localizedDescription)")
+                    }
+                    // 每 50 行落一次盘：整批算完再存的话，中途杀 App 会把已取到的真单号全丢
+                    if index % 50 == 0 {
+                        batch.flush()
+                        batch.suspended = true
                     }
                     continue
                 }
@@ -893,7 +952,11 @@ struct TableImportPrintView: View {
                                         markDest: markDest,
                                         receiver: receiver(from: row),
                                         sender: store.sender)
-                if job.append(rec) { submittedIds.append(item.id) }
+                if job.append(rec) { batch.noteSubmitted(item.id) }
+                if index % 50 == 0 {
+                    batch.flush()
+                    batch.suspended = true
+                }
             }
 
             // 码全算完了：打印队列里剩下的继续一张一张打，打完自动收尾
@@ -912,36 +975,6 @@ struct TableImportPrintView: View {
             }
         }
         _ = reprint
-    }
-
-    private func finishSubmitted() {
-        let ids = submittedIds
-        submittedIds = []
-        guard !ids.isEmpty else { return }
-        let failed = failedNos(in: job.failureReport)
-        for i in batch.items.indices where ids.contains(batch.items[i].id) {
-            let no = batch.items[i].row.waybillNo
-            if failed.isEmpty || !failed.contains(no) {
-                batch.items[i].printed = true
-                batch.items[i].printedAt = Date()
-            }
-        }
-        selectedPending = []
-        pendingSelecting = false
-    }
-
-    /// 从失败清单里抠出没打出去的单号，形如「第3张 9841242812233：连不上电脑」
-    private func failedNos(in report: String) -> Set<String> {
-        var set = Set<String>()
-        for line in report.split(separator: "\n") {
-            guard let colon = line.lastIndex(of: "：") else { continue }
-            let head = line[line.startIndex..<colon]
-            if let space = head.lastIndex(of: " ") {
-                let no = String(head[head.index(after: space)...])
-                if no != "(无单号)" { set.insert(no) }
-            }
-        }
-        return set
     }
 
     private func receiver(from row: ImportedWaybillRow) -> ReceiverEntry {

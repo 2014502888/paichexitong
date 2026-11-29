@@ -22,19 +22,11 @@ func presentSystemShare(_ items: [Any]) {
 
 // MARK: - 单号生成（对应主页「条码生成」里的「生成」入口）
 
-/// 弹窗开关计数器：用引用类型，延后回调里才能读到最新值（@State 的值进闭包会被拷成快照）
-private final class SheetTokenBox {
-    var value = 0
-}
-
 struct WaybillGeneratorView: View {
     @ObservedObject private var store = WaybillStore.shared
     @Environment(\.presentationMode) private var presentationMode
 
     @State private var activeSheet: GeneratorSheet?
-    /// 每次打开弹窗自增一次，用来区分「上一张窗关掉」和「刚点开的下一张」。
-    /// 用引用类型存：延后回调里要读最新值，@State 的值在闭包里会被拷成旧值
-    @State private var sheetToken = SheetTokenBox()
     @State private var exportRecord: WaybillRecord?
     @State private var showExportOptions = false
     @State private var loadingId: UUID?
@@ -161,34 +153,14 @@ struct WaybillGeneratorView: View {
                     }
                 }
             }
-            .sheet(item: $activeSheet, onDismiss: {
-                // 兜底：子页用 dismiss() 关窗时绑定偶尔不归零，会让「折叠/展开」把旧窗又弹出来。
-                // 但清得太急会把刚点开的下一张连着关掉（弹窗自己往下滑），所以延后一点，
-                // 且这期间没再打开新窗（token 没变）才清
-                let box = sheetToken
-                let token = box.value
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    guard token == box.value else { return }
-                    activeSheet = nil
-                }
-            }) { sheet in
-                switch sheet {
-                case .receiver(let draft):
-                    ReceiverEditorView(receiver: draft) { saved in
-                        upsertReceiver(saved)
-                        // 分拣码统一放到打印前再查，保存时不联网
+            .sheet(item: $activeSheet) { sheet in
+                sheetContent(sheet)
+                    .onDisappear {
+                        // 这张窗真的关掉了：只有绑定还停在这一张时才清。
+                        // 关得快、紧接着又开了新窗时，这里看到的是新窗，不能清，
+                        // 否则就会把刚打开的窗一起关掉（之前延迟 0.45 秒清空的老毛病）
+                        if activeSheet?.id == sheet.id { activeSheet = nil }
                     }
-                case .preview(let records, let index):
-                    WaybillPreviewView(records: records, startIndex: index)
-                case .recognize:
-                    RecognizeSheet { entries in
-                        store.receivers.append(contentsOf: entries)
-                    }
-                case .tableImport:
-                    TableImportPrintView()
-                case .settings:
-                    WaybillSettingsView(sender: $store.sender)
-                }
             }
             .confirmationDialog("导出面单", isPresented: $showExportOptions, titleVisibility: .visible) {
                 if let record = exportRecord {
@@ -204,7 +176,8 @@ struct WaybillGeneratorView: View {
                 guard activeSheet == nil else { return }
                 alertText = report
                 showAlert = true
-                job.failureReport = ""
+                // 不清 failureReport：表格导入的批次要靠它判断哪几行真没打出去，
+                // 下一次打印开始时 beginPipeline 会自己清空
             }
             .onChange(of: job.lastResult) { text in
                 guard !text.isEmpty else { return }
@@ -725,6 +698,11 @@ struct WaybillGeneratorView: View {
                 } else {
                     job.append(makeRecord(item))
                 }
+                // 每 50 条落一次盘：整批算完再存，中途杀 App 会把算好的码全丢
+                if (i + 1) % 50 == 0 {
+                    store.flushReceivers()
+                    store.saveSuspended = true
+                }
             }
 
             batchRunning = false
@@ -864,10 +842,31 @@ struct WaybillGeneratorView: View {
 
     // MARK: 逻辑
 
-    /// 打开弹窗统一走这里，记一次 token
+    /// 打开弹窗统一走这里
     private func open(_ kind: GeneratorSheet) {
-        sheetToken.value += 1
         activeSheet = kind
+    }
+
+    /// 弹窗内容：拆出来单独一个方法，才能给整张窗挂 onDisappear 做「关干净了再清绑定」
+    @ViewBuilder
+    private func sheetContent(_ sheet: GeneratorSheet) -> some View {
+        switch sheet {
+        case .receiver(let draft):
+            ReceiverEditorView(receiver: draft) { saved in
+                upsertReceiver(saved)
+                // 分拣码统一放到打印前再查，保存时不联网
+            }
+        case .preview(let records, let index):
+            WaybillPreviewView(records: records, startIndex: index)
+        case .recognize:
+            RecognizeSheet { entries in
+                store.receivers.append(contentsOf: entries)
+            }
+        case .tableImport:
+            TableImportPrintView()
+        case .settings:
+            WaybillSettingsView(sender: $store.sender)
+        }
     }
 
     private func upsertReceiver(_ receiver: ReceiverEntry) {
