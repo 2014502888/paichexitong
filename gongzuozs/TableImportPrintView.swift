@@ -1250,7 +1250,7 @@ struct TableImportEditorView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         } else if row.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("该条缺收件人，要填收件人姓名")
+                            Text("该条姓名不全，补齐正确姓名")
                                 .font(.footnote)
                                 .foregroundColor(.red)
                                 .lineLimit(1)
@@ -1262,7 +1262,7 @@ struct TableImportEditorView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         } else if !row.hasNumber && row.county.isEmpty {
-                            Text("缺区县，取号要用")
+                            Text("该条区县为空，补齐正确区县")
                                 .font(.footnote)
                                 .foregroundColor(.red)
                                 .lineLimit(1)
