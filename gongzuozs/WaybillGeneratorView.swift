@@ -22,11 +22,19 @@ func presentSystemShare(_ items: [Any]) {
 
 // MARK: - 单号生成（对应主页「条码生成」里的「生成」入口）
 
+/// 弹窗开关计数器：用引用类型，延后回调里才能读到最新值（@State 的值进闭包会被拷成快照）
+private final class SheetTokenBox {
+    var value = 0
+}
+
 struct WaybillGeneratorView: View {
     @ObservedObject private var store = WaybillStore.shared
     @Environment(\.presentationMode) private var presentationMode
 
     @State private var activeSheet: GeneratorSheet?
+    /// 每次打开弹窗自增一次，用来区分「上一张窗关掉」和「刚点开的下一张」。
+    /// 用引用类型存：延后回调里要读最新值，@State 的值在闭包里会被拷成旧值
+    @State private var sheetToken = SheetTokenBox()
     @State private var exportRecord: WaybillRecord?
     @State private var showExportOptions = false
     @State private var loadingId: UUID?
@@ -149,14 +157,20 @@ struct WaybillGeneratorView: View {
                             Image(systemName: "square.and.arrow.up")
                         }
                         .disabled(generatedReceivers.isEmpty)
-                        Button("设置") { activeSheet = .settings }
+                        Button("设置") { open(.settings) }
                     }
                 }
             }
             .sheet(item: $activeSheet, onDismiss: {
-                // 子页关闭时都会写回数据触发列表重算，容易跟关窗抢时序导致 activeSheet 没归零，
-                // 这里兜底清一次，避免之后点折叠/展开时把上一次的窗口又弹出来
-                activeSheet = nil
+                // 兜底：子页用 dismiss() 关窗时绑定偶尔不归零，会让「折叠/展开」把旧窗又弹出来。
+                // 但清得太急会把刚点开的下一张连着关掉（弹窗自己往下滑），所以延后一点，
+                // 且这期间没再打开新窗（token 没变）才清
+                let box = sheetToken
+                let token = box.value
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    guard token == box.value else { return }
+                    activeSheet = nil
+                }
             }) { sheet in
                 switch sheet {
                 case .receiver(let draft):
@@ -211,17 +225,17 @@ struct WaybillGeneratorView: View {
     private var addSection: some View {
         Section {
             Button {
-                activeSheet = .receiver(ReceiverEntry())
+                open(.receiver(ReceiverEntry()))
             } label: {
                 Label("添加收件人", systemImage: "plus.circle.fill")
             }
             Button {
-                activeSheet = .recognize
+                open(.recognize)
             } label: {
                 Label("批量粘贴识别", systemImage: "doc.on.clipboard")
             }
             Button {
-                activeSheet = .tableImport
+                open(.tableImport)
             } label: {
                 Label("表格导入打印", systemImage: "tablecells")
             }
@@ -376,7 +390,7 @@ struct WaybillGeneratorView: View {
 
     private func editButton(_ receiver: ReceiverEntry) -> some View {
         Button {
-            activeSheet = .receiver(receiver)
+            open(.receiver(receiver))
         } label: {
             Text("编辑")
                 .font(.footnote)
@@ -786,6 +800,12 @@ struct WaybillGeneratorView: View {
 
     // MARK: 逻辑
 
+    /// 打开弹窗统一走这里，记一次 token
+    private func open(_ kind: GeneratorSheet) {
+        sheetToken.value += 1
+        activeSheet = kind
+    }
+
     private func upsertReceiver(_ receiver: ReceiverEntry) {
         if let idx = store.receivers.firstIndex(where: { $0.id == receiver.id }) {
             store.receivers[idx] = receiver
@@ -842,7 +862,7 @@ struct WaybillGeneratorView: View {
                         receiver: updated,
                         sender: store.sender)
                     loadingId = nil
-                    activeSheet = .preview([record], 0)
+                    open(.preview([record], 0))
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -911,7 +931,7 @@ struct WaybillGeneratorView: View {
     private func openPreview(_ receiver: ReceiverEntry) {
         let records = generatedReceivers.map { makeRecord($0) }
         guard let index = records.firstIndex(where: { $0.waybillNo == receiver.waybillNo }) else { return }
-        activeSheet = .preview(records, index)
+        open(.preview(records, index))
     }
 
     private func exportPDF(_ record: WaybillRecord) {

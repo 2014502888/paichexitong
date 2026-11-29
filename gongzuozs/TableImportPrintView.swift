@@ -129,12 +129,11 @@ struct TableImportPrintView: View {
 
     // MARK: 分组
 
-    /// 没号又不全的排最前，其余保持导入顺序。
-    /// 有号的行哪怕手机是脱敏的也能直接打，不往最前面挤
+    /// 地址没拆全的排最前，其余保持导入顺序（跟汇总的「X 行地址没拆全」同一个口径）
     private var pendingItems: [TableImportItem] {
         let base = batch.items.filter { !$0.printed }
-        let bad = base.filter { $0.row.isIncomplete && !$0.row.hasNumber }
-        let rest = base.filter { !($0.row.isIncomplete && !$0.row.hasNumber) }
+        let bad = base.filter { $0.row.addressIncomplete }
+        let rest = base.filter { !$0.row.addressIncomplete }
         return bad + rest
     }
 
@@ -177,6 +176,7 @@ struct TableImportPrintView: View {
                     TableImportEditorView(row: item.row) { updated in
                         if let idx = batch.items.firstIndex(where: { $0.id == item.id }) {
                             batch.items[idx].row = updated
+                            batch.items[idx].markDest = updated.fjCode
                         }
                     }
                 case .preview(let records, let index):
@@ -266,7 +266,9 @@ struct TableImportPrintView: View {
                 let out = try WaybillTableImporter.load(url: url, product: product)
                 DispatchQueue.main.async {
                     batch.removeUnprinted()
-                    batch.items.append(contentsOf: out.rows.map { TableImportItem(row: $0) })
+                    batch.items.append(contentsOf: out.rows.map {
+                        TableImportItem(row: $0, markDest: $0.fjCode)
+                    })
                     summary = out.summary
                     busy = false
                     busyText = ""
@@ -368,8 +370,8 @@ struct TableImportPrintView: View {
                 Spacer(minLength: 6)
                 if !pendingSelecting {
                     productTag(row.product)
-                    if row.isIncomplete && !row.hasNumber {
-                        // 不全就用红字标出来，不整行染色
+                    if row.addressIncomplete {
+                        // 跟汇总结算同一个条件，汇总说有 3 行这里就有 3 个红字
                         Text("不全")
                             .font(.footnote)
                             .padding(.horizontal, 10)
@@ -437,7 +439,7 @@ struct TableImportPrintView: View {
     private var printedSection: some View {
         Section {
             if printedItems.isEmpty {
-                Text("打完的会出现在这里")
+                Text("还没有已打印的")
                     .font(.subheadline)
                     .foregroundColor(.primary)
             }
@@ -739,7 +741,10 @@ struct TableImportPrintView: View {
                         if let i = batch.items.firstIndex(where: { $0.id == item.id }) {
                             batch.items[i].row = row
                             batch.items[i].routeCode = result.routeCode
-                            batch.items[i].markDest = result.markDestinationCode
+                            // 接口没给大头笔就留着按地址库算的分拣码
+                            if !result.markDestinationCode.isEmpty {
+                                batch.items[i].markDest = result.markDestinationCode
+                            }
                         }
                         let entry2 = receiver(from: row)
                         let rec = WaybillRecord(product: row.product,
@@ -1117,10 +1122,17 @@ struct TableImportEditorView: View {
                     Text("拆出来：省「\(row.prov.isEmpty ? "空" : row.prov)」市「\(row.city.isEmpty ? "空" : row.city)」区县「\(row.county.isEmpty ? "空" : row.county)」")
                         .font(.caption)
                         .foregroundColor(.secondary)
+                    Text("分拣码：\(row.fjCode.isEmpty ? "空" : row.fjCode)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                     if row.isIncomplete {
                         Text("缺：\(row.missing.joined(separator: "、"))")
                             .font(.caption)
                             .foregroundColor(.red)
+                    } else if row.hasNumber {
+                        Text("已经有单号，这条可以直接打")
+                            .font(.caption)
+                            .foregroundColor(.green)
                     } else {
                         Text("这条已经拆全了")
                             .font(.caption)
@@ -1236,7 +1248,7 @@ struct TableImportEditorView: View {
 
     private func save() {
         var r = row
-        let area = parser.parse(r.prov + r.city + r.county + r.detail)
+        let area = RouteCodeIndex.shared.resolve(r.prov + r.city + r.county + r.detail)
         // 省市区以手选的为准；手选空的才用自动拆出来的
         if r.prov.isEmpty { r.prov = area.prov }
         if r.city.isEmpty { r.city = area.city }
@@ -1248,6 +1260,11 @@ struct TableImportEditorView: View {
             if detail.hasPrefix(p) { detail = String(detail.dropFirst(p.count)) }
         }
         r.detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 手改了省市区就重算一遍分拣码，不然还是导入时那个
+        let fj = RouteCodeIndex.shared.resolve(r.prov + r.city + r.county + r.detail)
+        r.fjCode = (r.product == .standard) ? fj.emsCode : fj.kbCode
+        if r.fjCode.isEmpty { r.fjCode = fj.kbCode }
 
         onSave(r)
         presentationMode.wrappedValue.dismiss()

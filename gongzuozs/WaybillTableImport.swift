@@ -45,6 +45,8 @@ struct ImportedWaybillRow: Identifiable, Codable, Equatable {
     var city = ""
     var county = ""
     var detail = ""
+    /// 按地址库算出来的分拣码（FJMB），打印时当大头笔用
+    var fjCode = ""
 
     var productRaw = WaybillProduct.parcel.rawValue
 
@@ -61,9 +63,11 @@ struct ImportedWaybillRow: Identifiable, Codable, Equatable {
         return m.range(of: "^1[3-9]\\d{9}$", options: .regularExpression) != nil
     }
 
-    /// 地址四项（省/市/区县/详细）有没有缺的，汇总里「X 行地址没拆全」只数这个
+    /// 地址是不是真的拆不出来。
+    /// 口径跟 yzjddy 对齐：只要认得出省 + 市，加上一段详细地址，就能打出能派送的面单；
+    /// 区县没认出来不算不全（分拣码用市级那一档照样出）。
     var addressIncomplete: Bool {
-        prov.isEmpty || city.isEmpty || county.isEmpty || detail.isEmpty
+        prov.isEmpty || city.isEmpty || detail.isEmpty
     }
 
     /// 缺哪几项：编辑页和「不全」都用这个
@@ -71,10 +75,13 @@ struct ImportedWaybillRow: Identifiable, Codable, Equatable {
         var m: [String] = []
         if prov.isEmpty { m.append("省") }
         if city.isEmpty { m.append("市") }
-        if county.isEmpty { m.append("区县") }
         if detail.isEmpty { m.append("详细地址") }
         if name.isEmpty { m.append("收件人") }
-        if !hasValidMobile { m.append("手机（要完整 11 位）") }
+        // 已经有单号的直接打，不校验区县和手机
+        if !hasNumber {
+            if county.isEmpty { m.append("区县（取号要用）") }
+            if !hasValidMobile { m.append("手机（要完整 11 位）") }
+        }
         return m
     }
 
@@ -126,7 +133,7 @@ enum WaybillTableImporter {
         guard map.address >= 0 else { throw TableImportError.noAddressColumn }
 
         var rows: [ImportedWaybillRow] = []
-        let parser = WaybillAreaParser.shared
+        let index = RouteCodeIndex.shared
 
         for (i, line) in matrix.enumerated() where i > 0 {
             func cell(_ idx: Int) -> String {
@@ -163,11 +170,14 @@ enum WaybillTableImporter {
                 continue
             }
 
-            let area = parser.parse(r.address)
+            // 地址识别走 yzjddy 那套「包含匹配」，只到市也能出分拣码
+            let area = index.resolve(r.address)
             r.prov = area.prov
             r.city = area.city
             r.county = area.county
             r.detail = area.detail
+            r.fjCode = (r.product == .standard) ? area.emsCode : area.kbCode
+            if r.fjCode.isEmpty { r.fjCode = area.kbCode }
 
             // 地址里压根没写省市区、只写了详细地址时，detail 会等于原文；这算不全
             rows.append(r)
