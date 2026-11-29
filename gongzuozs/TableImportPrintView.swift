@@ -1327,13 +1327,6 @@ struct TableImportEditorView: View {
                 } header: {
                     Text("详细地址")
                 }
-
-                Section {
-                    Text(row.printAddress.isEmpty ? "（空）" : row.printAddress)
-                        .font(.subheadline)
-                } header: {
-                    Text("面单上印的地址")
-                }
             }
             .navigationTitle("编辑")
             .navigationBarTitleDisplayMode(.inline)
