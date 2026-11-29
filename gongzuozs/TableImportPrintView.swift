@@ -1242,19 +1242,43 @@ struct TableImportEditorView: View {
                     HStack(spacing: 8) {
                         Text("地址解析")
                         Spacer(minLength: 6)
-                        // 地址/信息不全优先提示，补齐后自动回到单号状态
-                        if row.isIncomplete {
+                        // 按真实缺项提示，别把手机问题说成地址问题
+                        if row.addressIncomplete {
                             Text("该条地址不全，要正确的地址")
                                 .font(.footnote)
                                 .foregroundColor(.red)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        } else if row.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("该条缺收件人，要填收件人姓名")
+                                .font(.footnote)
+                                .foregroundColor(.red)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        } else if !row.hasNumber && !row.hasValidMobile {
+                            Text("手机号不是 11 位，要完整的手机号")
+                                .font(.footnote)
+                                .foregroundColor(.red)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        } else if !row.hasNumber && row.county.isEmpty {
+                            Text("缺区县，取号要用")
+                                .font(.footnote)
+                                .foregroundColor(.red)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         } else if row.hasNumber {
                             Text("该条已有单号，按原单号打印")
                                 .font(.footnote)
                                 .foregroundColor(.green)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         } else {
                             Text("该条没有单号，自动获取打印")
                                 .font(.footnote)
                                 .foregroundColor(.red)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
                     }
                 }
