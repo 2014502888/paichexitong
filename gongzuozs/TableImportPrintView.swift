@@ -430,7 +430,8 @@ struct TableImportPrintView: View {
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if !pendingSelecting {
-                    productTag(row.product)
+                    // 「不全」放在产品前面：它一出现只往左挤，产品标签和编辑按钮保持不动，
+                    // 一列行才始终对得齐
                     if row.addressIncomplete {
                         // 跟汇总结算同一个条件，汇总说有 3 行这里就有 3 个红字
                         Text("不全")
@@ -441,6 +442,7 @@ struct TableImportPrintView: View {
                             .foregroundColor(.red)
                             .cornerRadius(6)
                     }
+                    productTag(row.product)
                     Button {
                         sheet = .editor(item)
                     } label: {
@@ -1234,9 +1236,6 @@ struct TableImportEditorView: View {
                             .foregroundColor(.secondary)
                     }
                     Text("拆出来：省「\(row.prov.isEmpty ? "空" : row.prov)」市「\(row.city.isEmpty ? "空" : row.city)」区县「\(row.county.isEmpty ? "空" : row.county)」")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Text("分拣码：\(row.fjCode.isEmpty ? "打印时自动获取" : row.fjCode)")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     if row.isIncomplete {
