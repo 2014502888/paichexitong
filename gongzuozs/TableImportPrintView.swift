@@ -1242,17 +1242,21 @@ struct TableImportEditorView: View {
                         Text("缺：\(row.missing.joined(separator: "、"))")
                             .font(.caption)
                             .foregroundColor(.red)
-                    } else if row.hasNumber {
-                        Text("已经有单号，这条可以直接打")
-                            .font(.caption)
-                            .foregroundColor(.green)
-                    } else {
-                        Text("这条已经拆全了")
-                            .font(.caption)
-                            .foregroundColor(.green)
                     }
                 } header: {
-                    Text("地址解析")
+                    HStack(spacing: 8) {
+                        Text("地址解析")
+                        Spacer(minLength: 6)
+                        if row.hasNumber {
+                            Text("该条已有单号，按原单号打印")
+                                .font(.footnote)
+                                .foregroundColor(.green)
+                        } else {
+                            Text("该条没有单号，自动获取打印")
+                                .font(.footnote)
+                                .foregroundColor(.red)
+                        }
+                    }
                 }
 
                 Section {
