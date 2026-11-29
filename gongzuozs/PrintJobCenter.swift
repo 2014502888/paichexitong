@@ -10,6 +10,7 @@
 import Foundation
 import UIKit
 import Combine
+import SwiftUI
 
 final class PrintJobCenter: ObservableObject {
 
