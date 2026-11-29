@@ -776,14 +776,31 @@ struct TableImportPrintView: View {
         let targets = batch.items.filter { ids.contains($0.id) }
         guard !targets.isEmpty else { return }
 
+        // 先把肯定打不了的挑出去（缺手机、缺地址又没单号），剩下的数量一次定死：
+        // 面单上「第几张/共几张」的「共几张」才不会因为中途失败而跳变
+        var planned: [TableImportItem] = []
+        var skippedRows: [String] = []
+        for item in targets {
+            let row = item.row
+            if row.waybillNo.isEmpty && !row.readyForTake {
+                skippedRows.append("第 \(row.sheetRow) 行：缺 \(row.missing.joined(separator: "、"))，先点「编辑」补全")
+                continue
+            }
+            planned.append(item)
+        }
+        guard !planned.isEmpty else {
+            alertItem = AlertItem(title: "没法打印", message: skippedRows.joined(separator: "\n"))
+            return
+        }
+
         busy = true
         busyText = "正在检查打印助手…"
         batch.suspended = true
 
         Task { @MainActor in
+            var skipped = skippedRows
             let host = printerHost.trimmingCharacters(in: .whitespaces)
-            let live = await PrintJobCenter.reachable(host: host)
-            guard live else {
+            guard await PrintJobCenter.reachable(host: host) else {
                 busy = false
                 busyText = ""
                 batch.flush()
@@ -791,21 +808,29 @@ struct TableImportPrintView: View {
                                       message: "电脑上的打印助手没开，或者手机和电脑不在同一个网络。\n\n打印助手地址：\(host)")
                 return
             }
-            busyText = "正在取号 0/\(targets.count)"
-            var submitted: [(id: UUID, rec: WaybillRecord)] = []
-            var skipped: [String] = []
+
+            // 先开一条空队列：第一张算完就开打，其余算一张塞一张，不再等全部算完
+            guard job.beginPipeline(host: host, total: planned.count) else {
+                busy = false
+                busyText = ""
+                batch.flush()
+                alertItem = AlertItem(title: "没开始打印",
+                                      message: "打印助手地址是「\(host)」，不是空的才能打。先确认电脑上的打印助手开着。")
+                return
+            }
+
+            submittedIds = []
             var index = 0
 
-            for item in targets {
+            for item in planned {
+                // 客户中途按了停止：别继续白算码
+                if !job.running { break }
                 index += 1
-                busyText = "正在取号 \(index)/\(targets.count)"
+                busyText = "正在算分拣码 \(index)/\(planned.count)（已发 \(job.done) 张）"
                 var row = item.row
 
                 if row.waybillNo.isEmpty {
-                    guard row.readyForTake else {
-                        skipped.append("第 \(row.sheetRow) 行：缺 \(row.missing.joined(separator: "、"))，先点「编辑」补全")
-                        continue
-                    }
+                    // 取号按原版一张一张调，不并发
                     do {
                         let entry = receiver(from: row)
                         let result = try await PostalWaybillService.take(
@@ -819,79 +844,67 @@ struct TableImportPrintView: View {
                                 batch.items[i].markDest = result.markDestinationCode
                             }
                         }
-                        let entry2 = receiver(from: row)
                         let rec = WaybillRecord(product: row.product,
                                                 waybillNo: result.waybillNo,
                                                 routeCode: result.routeCode,
                                                 markDest: result.markDestinationCode,
-                                                receiver: entry2,
+                                                receiver: receiver(from: row),
                                                 sender: store.sender)
-                        submitted.append((item.id, rec))
+                        if job.append(rec) { submittedIds.append(item.id) }
                     } catch {
                         skipped.append("第 \(row.sheetRow) 行：\(error.localizedDescription)")
-                        continue
                     }
-                } else {
-                    // 已经有单号的行：只到这一刻才按地址查一次分拣码/大头笔，
-                    // 不打印就不往服务器传地址
-                    var markDest = item.markDest
-                    var routeCode = item.routeCode
-                    if markDest.isEmpty {
-                        busyText = "正在算分拣码 \(index)/\(targets.count)"
-                        if let hit = RouteCodeCache.shared.lookup(row.address) {
-                            markDest = hit.datoubi
-                            routeCode = hit.routeCode
-                        } else {
-                            var entry = receiver(from: row)
-                            if entry.waybillNo.isEmpty { entry.waybillNo = "0000000000000" }
-                            if let r = try? await AmpWaybillService.queryRouteCode(
-                                waybillNo: entry.waybillNo, receiver: entry, sender: store.sender),
-                               !r.datoubi.isEmpty {
-                                markDest = r.datoubi
-                                routeCode = r.routeCode
-                                RouteCodeCache.shared.store(row.address, routeCode: r.routeCode, datoubi: r.datoubi)
-                            }
-                        }
-                        if let i = batch.items.firstIndex(where: { $0.id == item.id }) {
-                            if !routeCode.isEmpty { batch.items[i].routeCode = routeCode }
-                            if !markDest.isEmpty {
-                                batch.items[i].markDest = markDest
-                                batch.items[i].row.fjCode = markDest
-                            }
-                        }
-                    }
-                    let rec = WaybillRecord(product: row.product,
-                                            waybillNo: row.waybillNo,
-                                            routeCode: routeCode,
-                                            markDest: markDest,
-                                            receiver: receiver(from: row),
-                                            sender: store.sender)
-                    submitted.append((item.id, rec))
+                    continue
                 }
+
+                // 已经有单号的行：只到这一刻才按地址查一次分拣码/大头笔，
+                // 不打印就不往服务器传地址
+                var markDest = item.markDest
+                var routeCode = item.routeCode
+                if markDest.isEmpty {
+                    if let hit = RouteCodeCache.shared.lookup(row.address) {
+                        markDest = hit.datoubi
+                        routeCode = hit.routeCode
+                    } else {
+                        var entry = receiver(from: row)
+                        if entry.waybillNo.isEmpty { entry.waybillNo = "0000000000000" }
+                        if let r = try? await AmpWaybillService.queryRouteCode(
+                            waybillNo: entry.waybillNo, receiver: entry, sender: store.sender),
+                           !r.datoubi.isEmpty {
+                            markDest = r.datoubi
+                            routeCode = r.routeCode
+                            RouteCodeCache.shared.store(row.address, routeCode: r.routeCode, datoubi: r.datoubi)
+                        }
+                        // 查不到就留空照打，不让一张卡住整条线
+                    }
+                    if let i = batch.items.firstIndex(where: { $0.id == item.id }) {
+                        if !routeCode.isEmpty { batch.items[i].routeCode = routeCode }
+                        if !markDest.isEmpty {
+                            batch.items[i].markDest = markDest
+                            batch.items[i].row.fjCode = markDest
+                        }
+                    }
+                }
+                let rec = WaybillRecord(product: row.product,
+                                        waybillNo: row.waybillNo,
+                                        routeCode: routeCode,
+                                        markDest: markDest,
+                                        receiver: receiver(from: row),
+                                        sender: store.sender)
+                if job.append(rec) { submittedIds.append(item.id) }
             }
 
+            // 码全算完了：打印队列里剩下的继续一张一张打，打完自动收尾
             busy = false
             busyText = ""
             batch.flush()
+            job.closePipeline()
 
-            guard !submitted.isEmpty else {
-                alertItem = AlertItem(title: "没法打印", message: skipped.isEmpty ? "没有可打印的行" : skipped.joined(separator: "\n"))
-                return
-            }
-
-            submittedIds = submitted.map { $0.id }
             pendingSelecting = false
             selectedPending = []
             printedSelecting = false
             selectedPrinted = []
 
-            job.start(records: submitted.map { $0.rec }, host: host)
-            if !job.running {
-                // 地址为空、打印中枢正在忙等原因没起来，别把行卡在「正在打印」
-                submittedIds = []
-                alertItem = AlertItem(title: "没开始打印",
-                                      message: "打印助手地址是「\(host)」，不是空的才能打。先确认电脑上的打印助手开着。")
-            }
             if !skipped.isEmpty {
                 showToast("有 \(skipped.count) 行没处理，见提示")
             }

@@ -663,7 +663,8 @@ struct WaybillGeneratorView: View {
 
     // MARK: 打印
 
-    /// 交给 App 级打印中枢：逐条渲染成 PNG，POST 给电脑端打印助手，一张一张来
+    /// 交给 App 级打印中枢：逐条算码、逐条 POST 给电脑端打印助手。
+    /// 算好一张就塞一张，不再等整批算完才开打
     private func printSelected() {
         guard printEnabled else { return }
         let targets = generatedReceivers.filter { selectedGenerated.contains($0.id) }
@@ -671,10 +672,7 @@ struct WaybillGeneratorView: View {
         let host = printerHost.trimmingCharacters(in: .whitespaces)
         let sender = store.sender
 
-        // 已经有单号但还没码的行，打印前按地址查一次；不打印就不往服务器传地址
-        let needFill = targets.filter { $0.markDest.isEmpty && !$0.waybillNo.isEmpty }
-
-        batchTotal = needFill.count
+        batchTotal = targets.count
         batchDone = 0
         batchRunning = true
         store.saveSuspended = true
@@ -690,33 +688,49 @@ struct WaybillGeneratorView: View {
                 return
             }
 
-            for (i, item) in needFill.enumerated() {
-                let key = item.prov + item.city + item.county + item.address
-                if let hit = RouteCodeCache.shared.lookup(key) {
-                    if let idx = store.receivers.firstIndex(where: { $0.id == item.id }) {
-                        store.receivers[idx].routeCode = hit.routeCode
-                        store.receivers[idx].markDest = hit.datoubi
-                    }
-                } else if let r = try? await AmpWaybillService.queryRouteCode(
-                    waybillNo: item.waybillNo, receiver: item, sender: sender),
-                          !r.datoubi.isEmpty {
-                    RouteCodeCache.shared.store(key, routeCode: r.routeCode, datoubi: r.datoubi)
-                    if let idx = store.receivers.firstIndex(where: { $0.id == item.id }) {
-                        if !r.routeCode.isEmpty { store.receivers[idx].routeCode = r.routeCode }
-                        store.receivers[idx].markDest = r.datoubi
+            guard job.beginPipeline(host: host, total: targets.count) else {
+                batchRunning = false
+                store.saveSuspended = false
+                store.flushReceivers()
+                alertText = "打印助手地址是「\(host)」，不是空的才能打。"
+                showAlert = true
+                return
+            }
+
+            for (i, item) in targets.enumerated() {
+                // 客户中途按了停止：别继续白算码
+                if !job.running { break }
+                // 已经有单号但还没码的行，打印前按地址查一次；不打印就不往服务器传地址
+                if item.markDest.isEmpty && !item.waybillNo.isEmpty {
+                    let key = item.prov + item.city + item.county + item.address
+                    if let hit = RouteCodeCache.shared.lookup(key) {
+                        if let idx = store.receivers.firstIndex(where: { $0.id == item.id }) {
+                            store.receivers[idx].routeCode = hit.routeCode
+                            store.receivers[idx].markDest = hit.datoubi
+                        }
+                    } else if let r = try? await AmpWaybillService.queryRouteCode(
+                        waybillNo: item.waybillNo, receiver: item, sender: sender),
+                              !r.datoubi.isEmpty {
+                        RouteCodeCache.shared.store(key, routeCode: r.routeCode, datoubi: r.datoubi)
+                        if let idx = store.receivers.firstIndex(where: { $0.id == item.id }) {
+                            if !r.routeCode.isEmpty { store.receivers[idx].routeCode = r.routeCode }
+                            store.receivers[idx].markDest = r.datoubi
+                        }
                     }
                 }
                 batchDone = i + 1
+                // 这一张的码已经定了，立刻塞进队列：主线程接着算下一张，打印不间断
+                if let idx = store.receivers.firstIndex(where: { $0.id == item.id }) {
+                    job.append(makeRecord(store.receivers[idx]))
+                } else {
+                    job.append(makeRecord(item))
+                }
             }
+
             batchRunning = false
             store.saveSuspended = false
             store.flushReceivers()
-
-            // 用补过码的最新数据重造面单
-            let latest = targets.map { t in
-                store.receivers.first(where: { $0.id == t.id }) ?? t
-            }
-            job.start(records: latest.map { makeRecord($0) }, host: host)
+            job.closePipeline()
         }
     }
 

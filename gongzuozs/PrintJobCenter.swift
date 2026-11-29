@@ -39,6 +39,11 @@ final class PrintJobCenter: ObservableObject {
     private var index = 0
     private var host = ""
 
+    /// 流水线模式：边算分拣码边打印。队列暂时空了不算结束，等生产端继续塞；
+    /// 生产端喊 closePipeline() 才是真打完
+    private var pipelineOpen = false
+    private var waitingForMore = false
+
     private init() {}
 
     // MARK: 打印前探活
@@ -77,7 +82,57 @@ final class PrintJobCenter: ObservableObject {
         failures = []
         running = true
         banner = "正在打印 0/\(records.count)"
+        pipelineOpen = false
+        waitingForMore = false
         sendNext()
+    }
+
+    // MARK: 边算边打
+
+    /// 先开一条空队列，后面算好一张 append 一张；总数要一开始就给死，
+    /// 面单上「第几张/共几张」的「共几张」才不会中途跳变
+    func beginPipeline(host rawHost: String, total expected: Int) -> Bool {
+        let h = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !running, !h.isEmpty, expected > 0 else { return false }
+
+        queue = []
+        host = h
+        index = 0
+        total = expected
+        done = 0
+        failedCount = 0
+        current = 0
+        failureReport = ""
+        lastResult = ""
+        failures = []
+        running = true
+        pipelineOpen = true
+        waitingForMore = true
+        banner = "正在打印 0/\(expected)"
+        return true
+    }
+
+    /// 算好一张就塞一张：队列空着在等的话，立刻把它发出去。
+    /// 返回 false 说明这轮已经不打了（被取消或已结束），调用方别再记账
+    @discardableResult
+    func append(_ record: WaybillRecord) -> Bool {
+        guard running, pipelineOpen else { return false }
+        queue.append(record)
+        if waitingForMore {
+            waitingForMore = false
+            sendNext()
+        }
+        return true
+    }
+
+    /// 生产端算完了：这时队列真空了才收尾
+    func closePipeline() {
+        guard running, pipelineOpen else { return }
+        pipelineOpen = false
+        if waitingForMore {
+            waitingForMore = false
+            finish()
+        }
     }
 
     /// 客户中途不打了（剩下没发的就丢掉，已发出去的不追回）
@@ -86,6 +141,8 @@ final class PrintJobCenter: ObservableObject {
         queue = []
         index = 0
         running = false
+        pipelineOpen = false
+        waitingForMore = false
         banner = nil
         lastResult = "已停止，发出 \(done) 张"
     }
@@ -94,6 +151,12 @@ final class PrintJobCenter: ObservableObject {
 
     private func sendNext() {
         guard index < queue.count else {
+            // 流水线：这一张打完了，下一张的码可能还在算，先等生产端 append
+            if pipelineOpen {
+                waitingForMore = true
+                banner = "正在打印 \(done)/\(total)（等下一张）"
+                return
+            }
             finish()
             return
         }
@@ -164,6 +227,8 @@ final class PrintJobCenter: ObservableObject {
 
     private func finish() {
         running = false
+        pipelineOpen = false
+        waitingForMore = false
         banner = nil
         let ok = done - failedCount
         if failedCount > 0 {

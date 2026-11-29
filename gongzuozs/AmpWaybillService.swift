@@ -155,7 +155,8 @@ enum AmpWaybillService {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        // 边算边打：算码一超时就留空照打，别让一张卡 20 秒把打印队列晾在那儿
+        request.timeoutInterval = 10
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html, */*", forHTTPHeaderField: "Accept")
