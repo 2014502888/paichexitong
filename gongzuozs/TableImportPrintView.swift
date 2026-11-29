@@ -34,6 +34,8 @@ final class TableImportBatchStore: ObservableObject {
     }
 
     private let key = "waybill.tableImport.v1"
+    /// 批量取号/算码期间挂起存盘，不然每改一条就把整份列表编码写一次
+    var suspended = false
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: key),
@@ -45,6 +47,14 @@ final class TableImportBatchStore: ObservableObject {
     }
 
     private func save() {
+        guard !suspended else { return }
+        guard let data = try? JSONEncoder().encode(items) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    /// 批量结束手工落一次盘
+    func flush() {
+        suspended = false
         guard let data = try? JSONEncoder().encode(items) else { return }
         UserDefaults.standard.set(data, forKey: key)
     }
@@ -763,6 +773,7 @@ struct TableImportPrintView: View {
 
         busy = true
         busyText = "正在取号 0/\(targets.count)"
+        batch.suspended = true
 
         Task { @MainActor in
             var submitted: [(id: UUID, rec: WaybillRecord)] = []
@@ -845,6 +856,7 @@ struct TableImportPrintView: View {
 
             busy = false
             busyText = ""
+            batch.flush()
 
             guard !submitted.isEmpty else {
                 alertItem = AlertItem(title: "没法打印", message: skipped.isEmpty ? "没有可打印的行" : skipped.joined(separator: "\n"))
@@ -1196,7 +1208,7 @@ struct TableImportEditorView: View {
                     Text("拆出来：省「\(row.prov.isEmpty ? "空" : row.prov)」市「\(row.city.isEmpty ? "空" : row.city)」区县「\(row.county.isEmpty ? "空" : row.county)」")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    Text("分拣码：\(row.fjCode.isEmpty ? "空" : row.fjCode)")
+                    Text("分拣码：\(row.fjCode.isEmpty ? "打印时自动获取" : row.fjCode)")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     if row.isIncomplete {

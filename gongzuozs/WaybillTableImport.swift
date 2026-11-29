@@ -50,6 +50,35 @@ struct ImportedWaybillRow: Identifiable, Codable, Equatable {
 
     var productRaw = WaybillProduct.parcel.rawValue
 
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case id, sheetRow, orderNo, waybillNo, name, mobile, address, company, goods, note
+        case prov, city, county, detail, fjCode, productRaw
+    }
+
+    /// 自己解：老版本存下来的记录里没有 fjCode，用自动合成的解码会直接抛 keyNotFound，
+    /// 整个待打印列表就被清空了。这里一律 decodeIfPresent，缺哪个补默认值
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        sheetRow = (try? c.decode(Int.self, forKey: .sheetRow)) ?? 0
+        orderNo = (try? c.decode(String.self, forKey: .orderNo)) ?? ""
+        waybillNo = (try? c.decode(String.self, forKey: .waybillNo)) ?? ""
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        mobile = (try? c.decode(String.self, forKey: .mobile)) ?? ""
+        address = (try? c.decode(String.self, forKey: .address)) ?? ""
+        company = (try? c.decode(String.self, forKey: .company)) ?? ""
+        goods = (try? c.decode(String.self, forKey: .goods)) ?? ""
+        note = (try? c.decode(String.self, forKey: .note)) ?? ""
+        prov = (try? c.decode(String.self, forKey: .prov)) ?? ""
+        city = (try? c.decode(String.self, forKey: .city)) ?? ""
+        county = (try? c.decode(String.self, forKey: .county)) ?? ""
+        detail = (try? c.decode(String.self, forKey: .detail)) ?? ""
+        fjCode = (try? c.decode(String.self, forKey: .fjCode)) ?? ""
+        productRaw = (try? c.decode(String.self, forKey: .productRaw)) ?? WaybillProduct.parcel.rawValue
+    }
+
     var product: WaybillProduct {
         get { WaybillProduct(rawValue: productRaw) ?? .parcel }
         set { productRaw = newValue.rawValue }

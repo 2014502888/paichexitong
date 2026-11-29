@@ -679,6 +679,7 @@ struct WaybillGeneratorView: View {
         batchTotal = needFill.count
         batchDone = 0
         batchRunning = true
+        store.saveSuspended = true
 
         Task { @MainActor in
             for (i, item) in needFill.enumerated() {
@@ -697,9 +698,11 @@ struct WaybillGeneratorView: View {
                         store.receivers[idx].markDest = r.datoubi
                     }
                 }
-                batchDone = i + 1
+                    batchDone = i + 1
             }
             batchRunning = false
+            store.saveSuspended = false
+            store.flushReceivers()
 
             // 用补过码的最新数据重造面单
             let latest = targets.map { t in
