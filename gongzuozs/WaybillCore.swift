@@ -68,8 +68,8 @@ struct SenderProfile: Codable, Equatable {
 
     var name: String = ""
     var mobile: String = ""
-    var prov: String = "福建省"
-    var city: String = "泉州市"
+    var prov: String = ""
+    var city: String = ""
     var county: String = ""
     var address: String = ""
     var senderNo: String = SenderProfile.defaultSenderNo
@@ -92,8 +92,8 @@ struct SenderProfile: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         mobile = try c.decodeIfPresent(String.self, forKey: .mobile) ?? ""
-        prov = try c.decodeIfPresent(String.self, forKey: .prov) ?? "福建省"
-        city = try c.decodeIfPresent(String.self, forKey: .city) ?? "泉州市"
+        prov = try c.decodeIfPresent(String.self, forKey: .prov) ?? ""
+        city = try c.decodeIfPresent(String.self, forKey: .city) ?? ""
         county = try c.decodeIfPresent(String.self, forKey: .county) ?? ""
         address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
         senderNo = try c.decodeIfPresent(String.self, forKey: .senderNo) ?? SenderProfile.defaultSenderNo
@@ -230,9 +230,19 @@ final class WaybillStore: ObservableObject {
 
     private init() {
         let defaults = UserDefaults.standard
+        var cleanedDefaultArea = false
         if let data = defaults.data(forKey: senderKey),
            let decoded = try? JSONDecoder().decode(SenderProfile.self, from: data) {
-            sender = decoded
+            var s = decoded
+            // 老版本把省/市默认写死成福建省泉州市。姓名、手机、区县、详细地址都没填时，
+            // 这两个只是历史默认值，不算用户设置，清掉显示成未设置
+            if s.name.isEmpty, s.mobile.isEmpty, s.address.isEmpty, s.county.isEmpty,
+               s.prov == "福建省", s.city == "泉州市" {
+                s.prov = ""
+                s.city = ""
+                cleanedDefaultArea = true
+            }
+            sender = s
         } else {
             sender = SenderProfile()
         }
@@ -242,6 +252,7 @@ final class WaybillStore: ObservableObject {
         } else {
             receivers = []
         }
+        if cleanedDefaultArea { saveSender() }
     }
 
     private func saveSender() {

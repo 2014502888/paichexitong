@@ -9,6 +9,13 @@ targets:
     platform: iOS
     sources:
       - path: gongzuozs
+        excludes:
+          - "gongzuozs_data"
+          - "gongzuozs_data/**"
+      # 资源统一放这个文件夹，以整文件夹形式拷进 App 包（gongzuozs.app/gongzuozs_data/）
+      - path: gongzuozs/gongzuozs_data
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gongzuozhushou

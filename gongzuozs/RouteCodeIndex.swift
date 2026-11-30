@@ -40,7 +40,8 @@ final class RouteCodeIndex {
     private init() { load() }
 
     private func load() {
-        guard let url = Bundle.main.url(forResource: "route_fj", withExtension: "json"),
+        guard let url = Bundle.main.url(forResource: "route_fj", withExtension: "json",
+                                        subdirectory: "gongzuozs_data"),
               let data = try? Data(contentsOf: url),
               let pack = try? JSONDecoder().decode(Pack.self, from: data) else { return }
 

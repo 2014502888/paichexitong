@@ -79,7 +79,8 @@ enum WaybillRenderer {
     static func loadTemplate(key: String) -> WaybillTemplate? {
         if let cached = cache[key] { return cached }
         let bundle = Bundle.main
-        let url = bundle.url(forResource: key, withExtension: "json", subdirectory: "Templates")
+        let url = bundle.url(forResource: key, withExtension: "json",
+                             subdirectory: "gongzuozs_data")
             ?? bundle.url(forResource: key, withExtension: "json")
         guard let url, let data = try? Data(contentsOf: url),
               let tpl = try? JSONDecoder().decode(WaybillTemplate.self, from: data) else { return nil }

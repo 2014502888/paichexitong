@@ -24,7 +24,8 @@ final class WaybillAreaParser {
     }
 
     private func load() {
-        guard let path = Bundle.main.path(forResource: "area", ofType: "json"),
+        guard let path = Bundle.main.path(forResource: "area", ofType: "json",
+                                          inDirectory: "gongzuozs_data"),
               let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
         var text = String(data: data, encoding: .utf8) ?? ""
         // area.json 不是标准 JSON：键名无引号、用单引号
