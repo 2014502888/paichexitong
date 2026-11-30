@@ -85,7 +85,7 @@ final class PrintJobCenter: ObservableObject {
         failures = []
         running = true
         bannerTicket += 1
-        banner = "正在打印 0/\(records.count)"
+        banner = "已发送 0/\(records.count) 到打印机"
         pipelineOpen = false
         waitingForMore = false
         sendNext()
@@ -113,7 +113,7 @@ final class PrintJobCenter: ObservableObject {
         pipelineOpen = true
         waitingForMore = true
         bannerTicket += 1
-        banner = "正在打印 0/\(expected)"
+        banner = "已发送 0/\(expected) 到打印机"
         return true
     }
 
@@ -159,7 +159,7 @@ final class PrintJobCenter: ObservableObject {
             // 流水线：这一张打完了，下一张的码可能还在算，先等生产端 append
             if pipelineOpen {
                 waitingForMore = true
-                banner = "正在打印 \(done)/\(total)（等下一张）"
+                banner = "已发送 \(done)/\(total) 到打印机（等下一张）"
                 return
             }
             finish()
@@ -169,7 +169,7 @@ final class PrintJobCenter: ObservableObject {
         let record = queue[index]
         let idx = index + 1
         current = idx
-        banner = "正在打印 \(idx)/\(total)"
+        banner = "已发送 \(idx)/\(total) 到打印机"
 
         work.async { [weak self] in
             guard let self = self else { return }
@@ -244,16 +244,16 @@ final class PrintJobCenter: ObservableObject {
         } else {
             lastResult = "已发送 \(done) 张到打印机"
         }
-        // 打完别立刻收浮条：5 张几百毫秒就发完，一闪就看不见了，留 2 秒看结果。
-        // 手机只能确认「已经发给打印助手」，真正出纸是电脑端的事，所以写「已发送」
+        // 文案全程统一用「已发送」：手机只知道发出去几张，不知道出纸。
+        // 结束停 3 秒再收，不然 5 张的时候一闪就没了
         holdBanner("已发送 \(ok)/\(done) 到打印机"
-            + (failedCount > 0 ? "，\(failedCount) 张没发出去" : ""))
+            + (failedCount > 0 ? "，\(failedCount) 张没发出去" : ""), seconds: 3.0)
         queue = []
         index = 0
     }
 
     /// 浮条停一会儿再消失；期间要是又开了新任务，票号变了，这次安排就作废
-    private func holdBanner(_ text: String, seconds: Double = 2.0) {
+    private func holdBanner(_ text: String, seconds: Double = 3.0) {
         bannerTicket += 1
         let ticket = bannerTicket
         banner = text
@@ -328,7 +328,7 @@ final class PrintJobCenter: ObservableObject {
 
 // MARK: - 顶部浮条
 
-/// 挂在 App 最外层：不管客户切到哪个页面，正在打印都看得见
+/// 挂在 App 最外层：不管客户切到哪个页面，已发送进度都看得见
 struct PrintBannerOverlay: View {
     @ObservedObject private var job = PrintJobCenter.shared
     @Environment(\.colorScheme) private var colorScheme

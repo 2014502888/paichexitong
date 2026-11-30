@@ -273,7 +273,7 @@ struct TableImportPrintView: View {
             }
             .safeAreaInset(edge: .bottom) { bottomBar }
             // 这页是弹窗，App 最外层那条打印浮条会被它盖住；这里再挂一条同样的，
-            // 打印/二次打印时在表格页里也能直接看到「正在打印 x/y」
+            // 打印/二次打印时在表格页里也能直接看到「已发送 x/y」
             .overlay(alignment: .top) { PrintBannerOverlay() }
             .sheet(item: $sheet) { kind in
                 switch kind {
@@ -307,11 +307,6 @@ struct TableImportPrintView: View {
                 guard !report.isEmpty else { return }
                 alertItem = AlertItem(title: "打印失败", message: report)
                 // 不清 failureReport，store 还要靠它区分哪几行真没打出去
-            }
-            // 发送结束给一句话结论，跟单号生成页一致：已发送 N 张到打印机
-            .onChange(of: job.lastResult) { text in
-                guard !text.isEmpty else { return }
-                showToast(text)
             }
             .navigationViewStyle(.stack)
         }

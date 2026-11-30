@@ -168,7 +168,7 @@ struct WaybillGeneratorView: View {
                 }
             }
             // 这页是弹窗，App 最外层那条打印浮条会被它盖住；这里挂一条同样的，
-            // 打印时在这页里也能看到「正在打印 x/y」
+            // 打印时在这页里也能看到「已发送 x/y」
             .overlay(alignment: .top) { PrintBannerOverlay() }
             .sheet(item: $activeSheet) { sheet in
                 sheetContent(sheet)
@@ -193,10 +193,6 @@ struct WaybillGeneratorView: View {
                 showAlert = true
                 // 不清 failureReport：表格导入的批次要靠它判断哪几行真没打出去，
                 // 下一次打印开始时 beginPipeline 会自己清空
-            }
-            .onChange(of: job.lastResult) { text in
-                guard !text.isEmpty else { return }
-                showToast(text)
             }
             .alert(isPresented: $showAlert) {
                 Alert(title: Text("提示"), message: Text(alertText), dismissButton: .default(Text("好")))
