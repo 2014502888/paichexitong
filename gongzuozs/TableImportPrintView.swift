@@ -348,7 +348,10 @@ struct TableImportPrintView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Label("导入表格", systemImage: "square.and.arrow.down")
+                    // 图标给固定槽宽，下面的「面单类型」用同样的槽宽，两行字样才能左右对齐
+                    Image(systemName: "square.and.arrow.down")
+                        .frame(width: 20, alignment: .center)
+                    Text("导入表格")
                     if busy {
                         Spacer()
                         ProgressView().scaleEffect(0.8)
@@ -373,12 +376,11 @@ struct TableImportPrintView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "shippingbox")
-                            .foregroundColor(.blue)
-                        Text("面单类型")
-                            .foregroundColor(.primary)
-                    }
+                    Image(systemName: "shippingbox")
+                        .foregroundColor(.blue)
+                        .frame(width: 20, alignment: .center)
+                    Text("面单类型")
+                        .foregroundColor(.blue)
                     Spacer()
                     Text(chosenProduct.title)
                         .font(.footnote)
