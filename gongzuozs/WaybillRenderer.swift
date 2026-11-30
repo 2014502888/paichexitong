@@ -70,21 +70,28 @@ struct WaybillTemplate: Decodable {
 
 enum WaybillRenderer {
 
+    /// 模板缓存：打印在后台队列、预览在主线程都会走到这，字典读写必须上锁
     private static var cache: [String: WaybillTemplate] = [:]
+    private static let cacheLock = NSLock()
     private static let ciContext = CIContext(options: nil)
     private static let mmPerInch: CGFloat = 25.4
     /// 单行字段：姓名/电话/大头笔，超宽不能折行，只能缩字号 + 尾部省略
     private static let singleLineFields: Set<String> = ["SHXM", "FHXM", "SHDH", "FHDH", "DTB1", "DTB2"]
 
     static func loadTemplate(key: String) -> WaybillTemplate? {
-        if let cached = cache[key] { return cached }
-        let bundle = Bundle.main
-        let url = bundle.url(forResource: key, withExtension: "json",
-                             subdirectory: "gongzuozs_data")
-            ?? bundle.url(forResource: key, withExtension: "json")
-        guard let url, let data = try? Data(contentsOf: url),
+        cacheLock.lock()
+        if let cached = cache[key] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+
+        guard let url = BundleResource.url(key, "json"),
+              let data = try? Data(contentsOf: url),
               let tpl = try? JSONDecoder().decode(WaybillTemplate.self, from: data) else { return nil }
+        cacheLock.lock()
         cache[key] = tpl
+        cacheLock.unlock()
         return tpl
     }
 

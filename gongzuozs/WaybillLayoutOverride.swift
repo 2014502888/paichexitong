@@ -53,36 +53,46 @@ final class WaybillLayoutStore {
 
     private let key = "waybill.layout.override.v1"
     private(set) var map: [String: WaybillElementOverride] = [:]
+    /// 打印在后台队列读，设置页在主线程写，字典必须上锁
+    private let lock = NSLock()
 
     private init() {
         reload()
     }
 
     func reload() {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([String: WaybillElementOverride].self, from: data) else {
-            map = [:]
-            return
+        var loaded: [String: WaybillElementOverride] = [:]
+        if let data = UserDefaults.standard.data(forKey: key),
+           let decoded = try? JSONDecoder().decode([String: WaybillElementOverride].self, from: data) {
+            loaded = decoded
         }
-        map = decoded
+        lock.lock()
+        map = loaded
+        lock.unlock()
     }
 
     func override(for name: String?) -> WaybillElementOverride? {
         guard let name = name, !name.isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
         return map[name]
     }
 
     func set(_ ov: WaybillElementOverride, for name: String) {
+        lock.lock()
         if ov.isEmpty {
             map.removeValue(forKey: name)
         } else {
             map[name] = ov
         }
+        lock.unlock()
         save()
     }
 
     func clear(name: String) {
+        lock.lock()
         map.removeValue(forKey: name)
+        lock.unlock()
         save()
     }
 
@@ -93,16 +103,27 @@ final class WaybillLayoutStore {
         let flag = "waybill.layout.njShiftMigrated"
         if UserDefaults.standard.bool(forKey: flag) { return }
         UserDefaults.standard.set(true, forKey: flag)
-        guard var ov = map[Self.neijianName] else { return }
-        if abs(ov.dxMm + 2.0) < 0.001 && abs(ov.dyMm) < 0.001 {
+
+        lock.lock()
+        guard var ov = map[Self.neijianName] else {
+            lock.unlock()
+            return
+        }
+        let needFix = abs(ov.dxMm + 2.0) < 0.001 && abs(ov.dyMm) < 0.001
+        if needFix {
             ov.dxMm = 0
             ov.dyMm = 0
-            set(ov, for: Self.neijianName)
+            map[Self.neijianName] = ov
         }
+        lock.unlock()
+        if needFix { save() }
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(map) else { return }
+        lock.lock()
+        let snapshot = map
+        lock.unlock()
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
         UserDefaults.standard.set(data, forKey: key)
     }
 }

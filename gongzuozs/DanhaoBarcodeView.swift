@@ -103,7 +103,7 @@ struct DanhaoBarcodeView: View {
         } message: {
             Text("PDF 适合整批打印；图片每个单号一张，适合单独发送。")
         }
-        .sheet(item: $activeSheet, onDismiss: { activeSheet = nil }) { sheet in
+        .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .detail(let index):
                 NavigationView {

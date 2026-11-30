@@ -10,8 +10,7 @@ class NeiwangAreaUtil {
     }
 
     private func load() {
-        guard let path = Bundle.main.path(forResource: "area", ofType: "json",
-                                          inDirectory: "gongzuozs_data") else {
+        guard let path = BundleResource.path("area", "json") else {
             #if DEBUG
             print("area.json not found")
             #endif

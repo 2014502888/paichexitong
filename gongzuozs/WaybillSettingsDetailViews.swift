@@ -398,8 +398,7 @@ struct PrinterHostSettingsView: View {
 
     /// 把打包进 App 的 Windows 打印助手导出来分享
     private func exportPrintHelper() {
-        guard let src = Bundle.main.url(forResource: "打印助手", withExtension: "exe",
-                                        subdirectory: "gongzuozs_data") else {
+        guard let src = BundleResource.url("打印助手", "exe") else {
             showMissing = true
             return
         }

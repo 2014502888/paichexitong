@@ -190,6 +190,8 @@ struct TableImportPrintView: View {
     @State private var summary: TableImportSummary?
     @State private var alertItem: AlertItem?
     @State private var sheet: SheetKind?
+    /// 打印结束时正好开着行编辑/预览：失败清单先存着，关掉弹窗再弹
+    @State private var pendingFailureReport = ""
 
     // 待打印
     @State private var pendingSelecting = false
@@ -282,10 +284,8 @@ struct TableImportPrintView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) { bottomBar }
-            // 这页从打印助手推入，App 最外层那条打印浮条会被导航栏盖住；这里再挂一条同样的，
-            // 打印/二次打印时在表格页里也能直接看到「已发送 x/y」
-            .overlay(alignment: .top) { PrintBannerOverlay() }
-            .sheet(item: $sheet) { kind in
+            // 打印浮条由 App 最外层统一挂着，这里不再重复挂一条
+            .sheet(item: $sheet, onDismiss: { flushPendingFailure() }) { kind in
                 switch kind {
                 case .editor(let item):
                     TableImportEditorView(row: item.row) { updated in
@@ -315,9 +315,24 @@ struct TableImportPrintView: View {
             // 页面被关掉时这边已经销毁，只有 store 还活着
             .onChange(of: job.failureReport) { report in
                 guard !report.isEmpty else { return }
+                // 行编辑/预览开着：弹窗上面弹 alert 会被系统吞掉，先存着等关窗
+                if sheet != nil {
+                    pendingFailureReport = report
+                    return
+                }
                 alertItem = AlertItem(title: "打印失败", message: report)
                 // 不清 failureReport，store 还要靠它区分哪几行真没打出去
             }
+    }
+
+    /// 关掉行编辑/预览后补弹失败清单（等关窗动画走完，不然会被系统拒掉）
+    private func flushPendingFailure() {
+        guard !pendingFailureReport.isEmpty else { return }
+        let report = pendingFailureReport
+        pendingFailureReport = ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            alertItem = AlertItem(title: "打印失败", message: report)
+        }
     }
 
     // MARK: 导入
@@ -746,7 +761,7 @@ struct TableImportPrintView: View {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
-                        printItems(Array(selectedPending), reprint: false)
+                        printItems(Array(selectedPending))
                     } label: {
                         barLabel(busy ? busyText : "打印选中（\(selectedPending.count)）",
                                 enabled: !selectedPending.isEmpty && !busy && !job.running,
@@ -783,7 +798,7 @@ struct TableImportPrintView: View {
                     }
                 }
                 Button {
-                    printItems(Array(selectedPrinted), reprint: true)
+                    printItems(Array(selectedPrinted))
                 } label: {
                     Text("二次打印（\(selectedPrinted.count)）")
                         .font(.subheadline)
@@ -841,8 +856,8 @@ struct TableImportPrintView: View {
 
     // MARK: 打印 / 取号
 
-    /// reprint = true 时不再取号（已打印的都有号了）
-    private func printItems(_ ids: [UUID], reprint: Bool) {
+    /// 打印选中的行；已打印过的行都有单号，不会再走取号
+    private func printItems(_ ids: [UUID]) {
         guard !job.running, !busy else { return }
         let targets = batch.items.filter { ids.contains($0.id) }
         guard !targets.isEmpty else { return }
@@ -991,10 +1006,11 @@ struct TableImportPrintView: View {
             selectedPrinted = []
 
             if !skipped.isEmpty {
-                showToast("有 \(skipped.count) 行没处理，见提示")
+                // 具体哪几行、什么原因，全都列出来；只说「见提示」客户找不到提示
+                alertItem = AlertItem(title: "有 \(skipped.count) 行没打印",
+                                      message: skipped.joined(separator: "\n"))
             }
         }
-        _ = reprint
     }
 
     private func receiver(from row: ImportedWaybillRow) -> ReceiverEntry {

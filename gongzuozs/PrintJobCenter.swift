@@ -29,8 +29,6 @@ final class PrintJobCenter: ObservableObject {
 
     /// 这一轮跑完后的失败清单，View 拿到后弹窗给客户看；空字符串表示没有要报的
     @Published var failureReport: String = ""
-    /// 这一轮跑完的一句话结论
-    @Published private(set) var lastResult: String = ""
     /// 顶部浮条文字，nil 表示不显示
     @Published private(set) var banner: String? = nil
 
@@ -46,6 +44,9 @@ final class PrintJobCenter: ObservableObject {
     /// 生产端喊 closePipeline() 才是真打完
     private var pipelineOpen = false
     private var waitingForMore = false
+
+    /// 这一轮在打印记录里的 id（PrintLogStore）
+    private var logId: UUID?
 
     private init() {}
 
@@ -67,30 +68,6 @@ final class PrintJobCenter: ObservableObject {
         }
     }
 
-    // MARK: 入口
-
-    func start(records: [WaybillRecord], host rawHost: String) {
-        let h = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !running, !records.isEmpty, !h.isEmpty else { return }
-
-        queue = records
-        host = h
-        index = 0
-        total = records.count
-        done = 0
-        failedCount = 0
-        current = 0
-        failureReport = ""
-        lastResult = ""
-        failures = []
-        running = true
-        bannerTicket += 1
-        banner = "已发送 0/\(records.count) 到打印机"
-        pipelineOpen = false
-        waitingForMore = false
-        sendNext()
-    }
-
     // MARK: 边算边打
 
     /// 先开一条空队列，后面算好一张 append 一张；总数要一开始就给死，
@@ -107,18 +84,19 @@ final class PrintJobCenter: ObservableObject {
         failedCount = 0
         current = 0
         failureReport = ""
-        lastResult = ""
         failures = []
         running = true
         pipelineOpen = true
         waitingForMore = true
         bannerTicket += 1
         banner = "已发送 0/\(expected) 到打印机"
+        // 开一轮打印记录：时间、推送张数、打印助手地址先记下，逐张结果边打边补
+        logId = PrintLogStore.shared.begin(host: h, total: expected)
         return true
     }
 
     /// 算好一张就塞一张：队列空着在等的话，立刻把它发出去。
-    /// 返回 false 说明这轮已经不打了（被取消或已结束），调用方别再记账
+    /// 返回 false 说明这轮已经结束了，调用方别再记账
     @discardableResult
     func append(_ record: WaybillRecord) -> Bool {
         guard running, pipelineOpen else { return false }
@@ -138,18 +116,6 @@ final class PrintJobCenter: ObservableObject {
             waitingForMore = false
             finish()
         }
-    }
-
-    /// 客户中途不打了（剩下没发的就丢掉，已发出去的不追回）
-    func cancel() {
-        guard running else { return }
-        queue = []
-        index = 0
-        running = false
-        pipelineOpen = false
-        waitingForMore = false
-        lastResult = "已停止，发出 \(done) 张"
-        holdBanner(lastResult)
     }
 
     // MARK: 逐张发
@@ -185,6 +151,7 @@ final class PrintJobCenter: ObservableObject {
                     self.done += 1
                     self.failedCount += 1
                     self.failuresAdd(idx: idx, no: record.waybillNo, why: "面单渲染失败")
+                    self.logResult(record, ok: false, reason: "面单渲染失败")
                     self.sendNext()
                 }
                 return
@@ -208,6 +175,7 @@ final class PrintJobCenter: ObservableObject {
                 DispatchQueue.main.async {
                     self.index += 1
                     self.done += 1
+                    self.logResult(record, ok: true)
                     self.sendNext()
                 }
                 return
@@ -220,11 +188,13 @@ final class PrintJobCenter: ObservableObject {
                 return
             }
 
+            let why = self.describe(code: code, error: error)
             DispatchQueue.main.async {
                 self.index += 1
                 self.done += 1
                 self.failedCount += 1
-                self.failuresAdd(idx: idx, no: record.waybillNo, why: self.describe(code: code, error: error))
+                self.failuresAdd(idx: idx, no: record.waybillNo, why: why)
+                self.logResult(record, ok: false, reason: why)
                 self.sendNext()
             }
         }.resume()
@@ -236,13 +206,15 @@ final class PrintJobCenter: ObservableObject {
         waitingForMore = false
         let ok = done - failedCount
         if failedCount > 0 {
-            lastResult = "已发送 \(ok)/\(done)，\(failedCount) 张没发出去"
             failureReport = "这 \(failedCount) 张没打出去：\n"
                 + failures.joined(separator: "\n")
                 + "\n\n处理建议：确认电脑上的打印助手开着、手机和电脑在同一网络，"
                 + "再把这几个单号补打一遍。"
-        } else {
-            lastResult = "已发送 \(done) 张到打印机"
+        }
+        // 这一轮流水收尾：结束时间落盘，记录页里就是「已完成」
+        if let id = logId {
+            PrintLogStore.shared.finish(id)
+            logId = nil
         }
         // 文案全程统一用「已发送」：手机只知道发出去几张，不知道出纸。
         // 结束停 3 秒再收，不然 5 张的时候一闪就没了
@@ -250,6 +222,19 @@ final class PrintJobCenter: ObservableObject {
             + (failedCount > 0 ? "，\(failedCount) 张没发出去" : ""), seconds: 3.0)
         queue = []
         index = 0
+    }
+
+    /// 记一张的去向（单号、姓名、省份、地址），失败带上原因
+    private func logResult(_ record: WaybillRecord, ok: Bool, reason: String = "") {
+        guard let id = logId else { return }
+        var item = PrintLogItem()
+        item.waybillNo = record.waybillNo
+        item.name = record.receiver.name
+        item.prov = record.receiver.prov
+        item.address = record.receiver.fullAddress
+        item.ok = ok
+        item.reason = reason
+        PrintLogStore.shared.note(id, item: item)
     }
 
     /// 浮条停一会儿再消失；期间要是又开了新任务，票号变了，这次安排就作废
@@ -273,9 +258,10 @@ final class PrintJobCenter: ObservableObject {
 
     private func isConnectionError(_ error: Error?) -> Bool {
         guard let e = error as? URLError else { return false }
+        // 只认「请求肯定没送到电脑」的几种：超时、连接中断电脑可能已经收到并出纸了，
+        // 再发一次就是重单，这里不重试
         switch e.code {
-        case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost,
-             .notConnectedToInternet, .timedOut, .dnsLookupFailed:
+        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet:
             return true
         default:
             return false
@@ -361,10 +347,19 @@ struct PrintBannerOverlay: View {
             if let text = job.banner {
                 VStack(spacing: 6) {
                     HStack(spacing: 8) {
-                        ProgressView()
-                            .progressViewStyle(.circular)
-                            .scaleEffect(0.62)
-                            .tint(txt)
+                        // 打的时候转圈；打完（浮条还停 3 秒）换成勾/叹号，别再转，看着像还在打
+                        if job.running {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                                .scaleEffect(0.62)
+                                .tint(txt)
+                        } else {
+                            Image(systemName: job.failedCount > 0
+                                  ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(job.failedCount > 0
+                                                 ? Color(red: 0.85, green: 0.25, blue: 0.20) : bar)
+                        }
                         Text(text)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(txt)

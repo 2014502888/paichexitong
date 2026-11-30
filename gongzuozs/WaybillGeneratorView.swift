@@ -44,6 +44,10 @@ struct WaybillGeneratorView: View {
     @State private var showTableImport = false
     /// 设置页同样改成页内推入，不再压在弹窗上
     @State private var showSettings = false
+    /// 打印记录页，也是页内推入
+    @State private var showPrintLog = false
+    /// 打印结束时正被弹窗/设置页压着：失败清单先存着，回到本页再补弹
+    @State private var pendingFailureReport = ""
 
     // 待生成勾选
     @State private var pendingSelecting = false
@@ -163,21 +167,23 @@ struct WaybillGeneratorView: View {
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 16) {
+                    HStack(spacing: 14) {
                         Button {
                             exportXLSX()
                         } label: {
                             Image(systemName: "square.and.arrow.up")
                         }
                         .disabled(generatedReceivers.isEmpty)
+                        Button("记录") { showPrintLog = true }
                         Button("设置") { showSettings = true }
                     }
                 }
             }
-            // 这页是从主页推入的普通页面，App 最外层那条打印浮条会被导航栏盖住；这里挂一条同样的，
-            // 打印时在这页里也能看到「已发送 x/y」
-            .overlay(alignment: .top) { PrintBannerOverlay() }
-            .onAppear { FullScreenBack.install() }
+            // 这页是从主页推入的普通页面，打印浮条由 App 最外层统一挂着，这里不再重复挂
+            .onAppear {
+                FullScreenBack.install()
+                scheduleFlushPendingFailure()
+            }
             // 表格导入走页面推入，留在导航栈里；它内部的编辑/预览弹窗就只压一层
             .background(
                 NavigationLink(destination: TableImportPrintView(), isActive: $showTableImport) {
@@ -191,12 +197,34 @@ struct WaybillGeneratorView: View {
                 }
                 .hidden()
             )
+            .background(
+                NavigationLink(destination: PrintLogView(), isActive: $showPrintLog) {
+                    EmptyView()
+                }
+                .hidden()
+            )
             .sheet(item: $activeSheet) { sheet in
                 sheetContent(sheet)
             }
             // 记下这张窗「开始收起」的时刻（绑定归零就是系统开始关窗）
             .onChange(of: activeSheet) { value in
-                if value == nil { lastSheetClosedAt = Date() }
+                if value == nil {
+                    lastSheetClosedAt = Date()
+                    // 关窗动画走完再补弹，太早会被系统拒掉
+                    scheduleFlushPendingFailure()
+                }
+            }
+            .onChange(of: showTableImport) { showing in
+                if !showing { scheduleFlushPendingFailure() }
+            }
+            .onChange(of: showSettings) { showing in
+                if !showing { scheduleFlushPendingFailure() }
+            }
+            .onChange(of: showPrintLog) { showing in
+                if !showing { scheduleFlushPendingFailure() }
+            }
+            .onChange(of: showAlert) { showing in
+                if !showing { scheduleFlushPendingFailure(after: 0.3) }
             }
             .confirmationDialog("导出面单", isPresented: $showExportOptions, titleVisibility: .visible) {
                 if let record = exportRecord {
@@ -208,8 +236,13 @@ struct WaybillGeneratorView: View {
             // 打印跑完：先弹失败清单（有的话），再给一句话结论
             .onChange(of: job.failureReport) { report in
                 guard !report.isEmpty else { return }
-                // 表格导入打印页开着的时候由它自己弹，不然这里先清掉那边就收不到了
-                guard activeSheet == nil else { return }
+                // 表格导入页自己会弹同一份清单，这边不再重复弹
+                if showTableImport { return }
+                // 弹窗或子页压着：先存着，回到本页再补弹
+                if activeSheet != nil || showSettings || showPrintLog {
+                    pendingFailureReport = report
+                    return
+                }
                 alertText = report
                 showAlert = true
                 // 不清 failureReport：表格导入的批次要靠它判断哪几行真没打出去，
@@ -871,6 +904,27 @@ struct WaybillGeneratorView: View {
     }
 
     // MARK: 逻辑
+
+    /// 被压住的失败清单：所有遮挡都收掉了才补弹
+    private func flushPendingFailureIfNeeded() {
+        guard !pendingFailureReport.isEmpty,
+              activeSheet == nil,
+              !showTableImport,
+              !showSettings,
+              !showPrintLog,
+              !showAlert else { return }
+        alertText = pendingFailureReport
+        pendingFailureReport = ""
+        showAlert = true
+    }
+
+    /// 弹窗/页面收起动画没走完就弹 alert 会被系统拒掉，等半秒再补
+    private func scheduleFlushPendingFailure(after delay: Double = 0.6) {
+        guard !pendingFailureReport.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            flushPendingFailureIfNeeded()
+        }
+    }
 
     /// 打开弹窗统一走这里
     /// 关键：上一张窗收起时系统还在跑下滑动画，此时立刻弹下一张，新窗会被连着关掉
@@ -1644,106 +1698,106 @@ struct WaybillSettingsView: View {
     }
 
     var body: some View {
-            Form {
-                // 1 寄件人信息
-                Section {
-                    NavigationLink(destination: SenderInfoSettingsView(draft: $draft, onCommit: { commit() })) {
-                        Text("编辑寄件人信息").foregroundColor(.blue)
-                    }
-                } header: {
-                    Text("寄件人信息").foregroundColor(.primary)
-                } footer: {
-                    Text("寄件人信息修改，支持加密。")
-                        .foregroundColor(.secondary)
+        Form {
+            // 1 寄件人信息
+            Section {
+                NavigationLink(destination: SenderInfoSettingsView(draft: $draft, onCommit: { commit() })) {
+                    Text("编辑寄件人信息").foregroundColor(.blue)
                 }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
-
-                // 2 面单排版
-                Section {
-                    NavigationLink(destination: WaybillLayoutSettingsView()) {
-                        Text("实时预览编辑").foregroundColor(.blue)
-                    }
-                } header: {
-                    Text("面单排版").foregroundColor(.primary)
-                } footer: {
-                    Text("支持全部参数的移动、字号、加粗立即生效，三个模版通用")
-                }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
-
-                // 3 打印助手
-                Section {
-                    NavigationLink(destination: PrinterHostSettingsView()) {
-                        Text("编辑IP端口").foregroundColor(.blue)
-                    }
-                } header: {
-                    Text("打印助手").foregroundColor(.primary)
-                } footer: {
-                    Text("电脑上要开着打印助手，手机和电脑在同一个 WiFi 下。")
-                        .foregroundColor(.secondary)
-                }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
-
-                // 4 蓝牙打印
-                Section {
-                    HStack {
-                        Text("蓝牙打印机").foregroundColor(.primary)
-                        Spacer()
-                        Text("暂未接入").font(.caption).foregroundColor(.secondary)
-                    }
-                } header: {
-                    Text("蓝牙打印").foregroundColor(.primary)
-                } footer: {
-                    Text("后续支持手机直连蓝牙标签机直接出纸，不经过电脑。接口先留在这里。")
-                        .foregroundColor(.secondary)
-                }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
-
-                // 5 快递包裹/标准快递接口
-                Section {
-                    NavigationLink(destination: PostalApiSettingsView(draft: $draft, onCommit: { commit() })) {
-                        Text("编辑接口信息").foregroundColor(.blue)
-                    }
-                } header: {
-                    Text("快递包裹/标准快递接口").foregroundColor(.primary)
-                } footer: {
-                    Text("快递包裹和标准快递共用的网点客户号、密钥、接口地址。")
-                        .foregroundColor(.secondary)
-                }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
-
-                // 6 电商标快接口
-                Section {
-                    NavigationLink(destination: AmpApiSettingsView(draft: $draft, onCommit: { commit() })) {
-                        Text("编辑接口信息").foregroundColor(.blue)
-                    }
-                } header: {
-                    Text("电商标快接口").foregroundColor(.primary)
-                } footer: {
-                    Text("电商标快用的网点客户号、接口地址、授权码和 SM4 密钥。")
-                        .foregroundColor(.secondary)
-                }
-                .listRowBackground(Color(UIColor.tertiarySystemBackground))
+            } header: {
+                Text("寄件人信息").foregroundColor(.primary)
+            } footer: {
+                Text("寄件人信息修改，支持加密。")
+                    .foregroundColor(.secondary)
             }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-            .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
-            .onAppear { FullScreenBack.install() }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        presentationMode.wrappedValue.dismiss()
-                        // commit() 会改 store.sender 触发列表重算，跟返回动画抢时序会让状态丢，挪到下一拍写
-                        DispatchQueue.main.async { commit() }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.body)
-                            .foregroundColor(.blue)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
+            .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+            // 2 面单排版
+            Section {
+                NavigationLink(destination: WaybillLayoutSettingsView()) {
+                    Text("实时预览编辑").foregroundColor(.blue)
+                }
+            } header: {
+                Text("面单排版").foregroundColor(.primary)
+            } footer: {
+                Text("支持全部参数的移动、字号、加粗立即生效，三个模版通用")
+            }
+            .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+            // 3 打印助手
+            Section {
+                NavigationLink(destination: PrinterHostSettingsView()) {
+                    Text("编辑IP端口").foregroundColor(.blue)
+                }
+            } header: {
+                Text("打印助手").foregroundColor(.primary)
+            } footer: {
+                Text("电脑上要开着打印助手，手机和电脑在同一个 WiFi 下。")
+                    .foregroundColor(.secondary)
+            }
+            .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+            // 4 蓝牙打印
+            Section {
+                HStack {
+                    Text("蓝牙打印机").foregroundColor(.primary)
+                    Spacer()
+                    Text("暂未接入").font(.caption).foregroundColor(.secondary)
+                }
+            } header: {
+                Text("蓝牙打印").foregroundColor(.primary)
+            } footer: {
+                Text("后续支持手机直连蓝牙标签机直接出纸，不经过电脑。接口先留在这里。")
+                    .foregroundColor(.secondary)
+            }
+            .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+            // 5 快递包裹/标准快递接口
+            Section {
+                NavigationLink(destination: PostalApiSettingsView(draft: $draft, onCommit: { commit() })) {
+                    Text("编辑接口信息").foregroundColor(.blue)
+                }
+            } header: {
+                Text("快递包裹/标准快递接口").foregroundColor(.primary)
+            } footer: {
+                Text("快递包裹和标准快递共用的网点客户号、密钥、接口地址。")
+                    .foregroundColor(.secondary)
+            }
+            .listRowBackground(Color(UIColor.tertiarySystemBackground))
+
+            // 6 电商标快接口
+            Section {
+                NavigationLink(destination: AmpApiSettingsView(draft: $draft, onCommit: { commit() })) {
+                    Text("编辑接口信息").foregroundColor(.blue)
+                }
+            } header: {
+                Text("电商标快接口").foregroundColor(.primary)
+            } footer: {
+                Text("电商标快用的网点客户号、接口地址、授权码和 SM4 密钥。")
+                    .foregroundColor(.secondary)
+            }
+            .listRowBackground(Color(UIColor.tertiarySystemBackground))
+        }
+        .navigationTitle("设置")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
+        .onAppear { FullScreenBack.install() }
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    presentationMode.wrappedValue.dismiss()
+                    // commit() 会改 store.sender 触发列表重算，跟返回动画抢时序会让状态丢，挪到下一拍写
+                    DispatchQueue.main.async { commit() }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.body)
+                        .foregroundColor(.blue)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
             }
+        }
         .onDisappear {
             DispatchQueue.main.async { commit() }
         }
