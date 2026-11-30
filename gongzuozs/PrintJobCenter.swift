@@ -34,6 +34,9 @@ final class PrintJobCenter: ObservableObject {
     /// 顶部浮条文字，nil 表示不显示
     @Published private(set) var banner: String? = nil
 
+    /// 浮条延迟消失用的票号：新任务开始、或已经安排过一次消失时，旧票作废
+    private var bannerTicket = 0
+
     private let work = DispatchQueue(label: "print.job.center", qos: .userInitiated)
     private var queue: [WaybillRecord] = []
     private var index = 0
@@ -81,6 +84,7 @@ final class PrintJobCenter: ObservableObject {
         lastResult = ""
         failures = []
         running = true
+        bannerTicket += 1
         banner = "正在打印 0/\(records.count)"
         pipelineOpen = false
         waitingForMore = false
@@ -108,6 +112,7 @@ final class PrintJobCenter: ObservableObject {
         running = true
         pipelineOpen = true
         waitingForMore = true
+        bannerTicket += 1
         banner = "正在打印 0/\(expected)"
         return true
     }
@@ -143,8 +148,8 @@ final class PrintJobCenter: ObservableObject {
         running = false
         pipelineOpen = false
         waitingForMore = false
-        banner = nil
         lastResult = "已停止，发出 \(done) 张"
+        holdBanner(lastResult)
     }
 
     // MARK: 逐张发
@@ -229,10 +234,9 @@ final class PrintJobCenter: ObservableObject {
         running = false
         pipelineOpen = false
         waitingForMore = false
-        banner = nil
         let ok = done - failedCount
         if failedCount > 0 {
-            lastResult = "打印完成 \(ok)/\(done)，\(failedCount) 张没发出去"
+            lastResult = "已发送 \(ok)/\(done)，\(failedCount) 张没发出去"
             failureReport = "这 \(failedCount) 张没打出去：\n"
                 + failures.joined(separator: "\n")
                 + "\n\n处理建议：确认电脑上的打印助手开着、手机和电脑在同一网络，"
@@ -240,8 +244,23 @@ final class PrintJobCenter: ObservableObject {
         } else {
             lastResult = "已发送 \(done) 张到打印机"
         }
+        // 打完别立刻收浮条：5 张几百毫秒就发完，一闪就看不见了，留 2 秒看结果。
+        // 手机只能确认「已经发给打印助手」，真正出纸是电脑端的事，所以写「已发送」
+        holdBanner("已发送 \(ok)/\(done) 到打印机"
+            + (failedCount > 0 ? "，\(failedCount) 张没发出去" : ""))
         queue = []
         index = 0
+    }
+
+    /// 浮条停一会儿再消失；期间要是又开了新任务，票号变了，这次安排就作废
+    private func holdBanner(_ text: String, seconds: Double = 2.0) {
+        bannerTicket += 1
+        let ticket = bannerTicket
+        banner = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self = self, self.bannerTicket == ticket, !self.running else { return }
+            self.banner = nil
+        }
     }
 
     // MARK: 小工具
@@ -338,7 +357,7 @@ struct PrintBannerOverlay: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack {
             if let text = job.banner {
                 VStack(spacing: 6) {
                     HStack(spacing: 8) {
@@ -375,11 +394,10 @@ struct PrintBannerOverlay: View {
                 .shadow(color: Color.black.opacity(isDark ? 0.45 : 0.12),
                         radius: 8, x: 0, y: 3)
                 .padding(.horizontal, 12)
-                .padding(.top, 6)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeInOut(duration: 0.22), value: job.banner)
         .allowsHitTesting(false)
     }

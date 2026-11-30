@@ -167,6 +167,9 @@ struct WaybillGeneratorView: View {
                     }
                 }
             }
+            // 这页是弹窗，App 最外层那条打印浮条会被它盖住；这里挂一条同样的，
+            // 打印时在这页里也能看到「正在打印 x/y」
+            .overlay(alignment: .top) { PrintBannerOverlay() }
             .sheet(item: $activeSheet) { sheet in
                 sheetContent(sheet)
             }
@@ -626,7 +629,7 @@ struct WaybillGeneratorView: View {
             Button {
                 printSelected()
             } label: {
-                Text(job.running ? "正在打印 \(job.done)/\(job.total)" : "打印选中（\(selectedGenerated.count)）")
+                Text("打印选中（\(selectedGenerated.count)）")
                     .font(.subheadline)
                     .fontWeight(.semibold)
                     .lineLimit(1)
