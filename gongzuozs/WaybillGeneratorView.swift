@@ -36,6 +36,11 @@ struct WaybillGeneratorView: View {
     @State private var toastText: String?
     @State private var toastToken = 0
 
+    /// 上一张弹窗关闭的时刻：用来给「返回后马上点下一个入口」留出下滑动画的时间
+    @State private var lastSheetClosedAt = Date.distantPast
+    /// 连点入口时只认最后一次，早先排队的作废
+    @State private var openTicket = GeneratorOpenTicket()
+
     // 待生成勾选
     @State private var pendingSelecting = false
     @State private var selectedPending: Set<UUID> = []
@@ -71,12 +76,16 @@ struct WaybillGeneratorView: View {
         let ids: [UUID]
     }
 
-    private enum GeneratorSheet: Identifiable {
+    private enum GeneratorSheet: Identifiable, Equatable {
         case receiver(ReceiverEntry)
         case preview([WaybillRecord], Int)
         case recognize
         case tableImport
         case settings
+
+        static func == (lhs: GeneratorSheet, rhs: GeneratorSheet) -> Bool {
+            lhs.id == rhs.id
+        }
 
         var id: String {
             switch self {
@@ -92,6 +101,11 @@ struct WaybillGeneratorView: View {
                 return "settings"
             }
         }
+    }
+
+    /// 只用来给「谁最后点的」发号，避免连点时旧请求把新请求顶掉
+    fileprivate final class GeneratorOpenTicket {
+        var value = 0
     }
 
     /// 最新添加的排前面，默认只露 3 条时能直接看到刚加的那条
@@ -155,12 +169,10 @@ struct WaybillGeneratorView: View {
             }
             .sheet(item: $activeSheet) { sheet in
                 sheetContent(sheet)
-                    .onDisappear {
-                        // 这张窗真的关掉了：只有绑定还停在这一张时才清。
-                        // 关得快、紧接着又开了新窗时，这里看到的是新窗，不能清，
-                        // 否则就会把刚打开的窗一起关掉（之前延迟 0.45 秒清空的老毛病）
-                        if activeSheet?.id == sheet.id { activeSheet = nil }
-                    }
+            }
+            // 记下这张窗「开始收起」的时刻（绑定归零就是系统开始关窗）
+            .onChange(of: activeSheet) { value in
+                if value == nil { lastSheetClosedAt = Date() }
             }
             .confirmationDialog("导出面单", isPresented: $showExportOptions, titleVisibility: .visible) {
                 if let record = exportRecord {
@@ -843,24 +855,36 @@ struct WaybillGeneratorView: View {
     // MARK: 逻辑
 
     /// 打开弹窗统一走这里
+    /// 关键：上一张窗收起时系统还在跑下滑动画，此时立刻弹下一张，新窗会被连着关掉
+    /// （表现就是「返回后马上点下一个入口，弹窗自己滑走」）。所以先把绑定归零，
+    /// 等动画差不多走完（关窗后 0.45 秒）再真正弹；连点时只认最后一次。
     private func open(_ kind: GeneratorSheet) {
-        activeSheet = kind
+        openTicket.value += 1
+        let ticket = openTicket.value
+        let gap = Date().timeIntervalSince(lastSheetClosedAt)
+        let wait = max(0, 0.45 - gap)
+        activeSheet = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard ticket == openTicket.value else { return }
+            activeSheet = kind
+        }
     }
 
-    /// 弹窗内容：拆出来单独一个方法，才能给整张窗挂 onDisappear 做「关干净了再清绑定」
+    /// 弹窗内容
     @ViewBuilder
     private func sheetContent(_ sheet: GeneratorSheet) -> some View {
         switch sheet {
         case .receiver(let draft):
             ReceiverEditorView(receiver: draft) { saved in
-                upsertReceiver(saved)
+                // 数据写回晚一拍：别在关窗动画里改列表，避免和弹窗收起的时序抢
+                DispatchQueue.main.async { upsertReceiver(saved) }
                 // 分拣码统一放到打印前再查，保存时不联网
             }
         case .preview(let records, let index):
             WaybillPreviewView(records: records, startIndex: index)
         case .recognize:
             RecognizeSheet { entries in
-                store.receivers.append(contentsOf: entries)
+                DispatchQueue.main.async { store.receivers.append(contentsOf: entries) }
             }
         case .tableImport:
             TableImportPrintView()
