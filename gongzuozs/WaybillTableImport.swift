@@ -16,7 +16,7 @@ enum TableImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notXLSX:
-            return "只能导入 .xlsx。这个是 .xls 老格式，请用 Excel 打开后「另存为 .xlsx」再导。"
+            return "只支持xlsx格式文档，其他文档或者非文档都不支持。"
         case .emptyTable:
             return "表格里没有读到数据行。"
         case .noAddressColumn:

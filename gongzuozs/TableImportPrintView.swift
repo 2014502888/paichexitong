@@ -367,7 +367,7 @@ struct TableImportPrintView: View {
                     .foregroundColor(.primary)
             }
         } footer: {
-            Text("面单类型只管没号的行；表格里已经有单号的，按单号开头自动认（9 包裹 / 1 标准 / 8 电商标快）。只支持 .xlsx。")
+            Text("面单类型只支持没单号的行；有单号的行自动识别面单类型，导入只支持xlsx格式")
         }
     }
 
