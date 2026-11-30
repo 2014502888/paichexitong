@@ -42,6 +42,8 @@ struct WaybillGeneratorView: View {
     @State private var openTicket = GeneratorOpenTicket()
     /// 表格导入改成页内推入：它自己内部还有行编辑/预览弹窗，压两层会被 iOS16 连带关掉
     @State private var showTableImport = false
+    /// 设置页同样改成页内推入，不再压在弹窗上
+    @State private var showSettings = false
 
     // 待生成勾选
     @State private var pendingSelecting = false
@@ -82,7 +84,6 @@ struct WaybillGeneratorView: View {
         case receiver(ReceiverEntry)
         case preview([WaybillRecord], Int)
         case recognize
-        case settings
 
         static func == (lhs: GeneratorSheet, rhs: GeneratorSheet) -> Bool {
             lhs.id == rhs.id
@@ -96,8 +97,6 @@ struct WaybillGeneratorView: View {
                 return "preview-\(records.map { $0.waybillNo }.joined(separator: "-"))-\(index)"
             case .recognize:
                 return "recognize"
-            case .settings:
-                return "settings"
             }
         }
     }
@@ -171,7 +170,7 @@ struct WaybillGeneratorView: View {
                             Image(systemName: "square.and.arrow.up")
                         }
                         .disabled(generatedReceivers.isEmpty)
-                        Button("设置") { open(.settings) }
+                        Button("设置") { showSettings = true }
                     }
                 }
             }
@@ -182,6 +181,12 @@ struct WaybillGeneratorView: View {
             // 表格导入走页面推入，留在导航栈里；它内部的编辑/预览弹窗就只压一层
             .background(
                 NavigationLink(destination: TableImportPrintView(), isActive: $showTableImport) {
+                    EmptyView()
+                }
+                .hidden()
+            )
+            .background(
+                NavigationLink(destination: WaybillSettingsView(sender: $store.sender), isActive: $showSettings) {
                     EmptyView()
                 }
                 .hidden()
@@ -899,8 +904,6 @@ struct WaybillGeneratorView: View {
             RecognizeSheet { entries in
                 DispatchQueue.main.async { store.receivers.append(contentsOf: entries) }
             }
-        case .settings:
-            WaybillSettingsView(sender: $store.sender)
         }
     }
 
@@ -1641,7 +1644,6 @@ struct WaybillSettingsView: View {
     }
 
     var body: some View {
-        NavigationView {
             Form {
                 // 1 寄件人信息
                 Section {
@@ -1724,17 +1726,24 @@ struct WaybillSettingsView: View {
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
+            .onAppear { FullScreenBack.install() }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("返回") {
+                    Button {
                         presentationMode.wrappedValue.dismiss()
-                        // commit() 会改 store.sender 触发列表重算，跟关窗抢时序会让窗口状态丢，挪到下一拍写
+                        // commit() 会改 store.sender 触发列表重算，跟返回动画抢时序会让状态丢，挪到下一拍写
                         DispatchQueue.main.async { commit() }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.body)
+                            .foregroundColor(.blue)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
                 }
             }
-        }
-        .navigationViewStyle(.stack)
         .onDisappear {
             DispatchQueue.main.async { commit() }
         }

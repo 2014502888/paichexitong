@@ -358,10 +358,20 @@ struct TableImportPrintView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Label("面单类型", systemImage: "shippingbox")
-                        .foregroundColor(.primary)
+                    HStack(spacing: 6) {
+                        Image(systemName: "shippingbox")
+                            .foregroundColor(.blue)
+                        Text("面单类型")
+                            .foregroundColor(.primary)
+                    }
                     Spacer()
-                    Text(chosenProduct.title).foregroundColor(.blue)
+                    Text(chosenProduct.title)
+                        .font(.footnote)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(Color.blue)
+                        .foregroundColor(.white)
+                        .cornerRadius(6)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption)
                         .foregroundColor(.secondary)
