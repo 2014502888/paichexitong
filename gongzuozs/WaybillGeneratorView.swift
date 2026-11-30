@@ -20,7 +20,7 @@ func presentSystemShare(_ items: [Any]) {
     }
 }
 
-// MARK: - 单号生成（对应主页「条码生成」里的「生成」入口）
+// MARK: - 打印助手（主页「打印助手」入口，单号生成 + 批量打印）
 
 struct WaybillGeneratorView: View {
     @ObservedObject private var store = WaybillStore.shared
@@ -40,6 +40,8 @@ struct WaybillGeneratorView: View {
     @State private var lastSheetClosedAt = Date.distantPast
     /// 连点入口时只认最后一次，早先排队的作废
     @State private var openTicket = GeneratorOpenTicket()
+    /// 表格导入改成页内推入：它自己内部还有行编辑/预览弹窗，压两层会被 iOS16 连带关掉
+    @State private var showTableImport = false
 
     // 待生成勾选
     @State private var pendingSelecting = false
@@ -80,7 +82,6 @@ struct WaybillGeneratorView: View {
         case receiver(ReceiverEntry)
         case preview([WaybillRecord], Int)
         case recognize
-        case tableImport
         case settings
 
         static func == (lhs: GeneratorSheet, rhs: GeneratorSheet) -> Bool {
@@ -95,8 +96,6 @@ struct WaybillGeneratorView: View {
                 return "preview-\(records.map { $0.waybillNo }.joined(separator: "-"))-\(index)"
             case .recognize:
                 return "recognize"
-            case .tableImport:
-                return "tableImport"
             case .settings:
                 return "settings"
             }
@@ -142,18 +141,27 @@ struct WaybillGeneratorView: View {
     }
 
     var body: some View {
-        NavigationView {
-            List {
+        List {
                 addSection
                 pendingSection
                 generatedSection
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("单号生成")
+            .navigationTitle("打印助手")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("关闭") { presentationMode.wrappedValue.dismiss() }
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.body)
+                            .foregroundColor(.blue)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 16) {
@@ -167,9 +175,17 @@ struct WaybillGeneratorView: View {
                     }
                 }
             }
-            // 这页是弹窗，App 最外层那条打印浮条会被它盖住；这里挂一条同样的，
+            // 这页是从主页推入的普通页面，App 最外层那条打印浮条会被导航栏盖住；这里挂一条同样的，
             // 打印时在这页里也能看到「已发送 x/y」
             .overlay(alignment: .top) { PrintBannerOverlay() }
+            .onAppear { FullScreenBack.install() }
+            // 表格导入走页面推入，留在导航栈里；它内部的编辑/预览弹窗就只压一层
+            .background(
+                NavigationLink(destination: TableImportPrintView(), isActive: $showTableImport) {
+                    EmptyView()
+                }
+                .hidden()
+            )
             .sheet(item: $activeSheet) { sheet in
                 sheetContent(sheet)
             }
@@ -201,9 +217,7 @@ struct WaybillGeneratorView: View {
             .safeAreaInset(edge: .bottom) {
                 bottomBar
             }
-        }
         .overlay { deleteConfirmOverlay }
-        .navigationViewStyle(.stack)
     }
 
     // MARK: 添加收件人
@@ -221,7 +235,7 @@ struct WaybillGeneratorView: View {
                 Label("批量粘贴识别", systemImage: "doc.on.clipboard")
             }
             Button {
-                open(.tableImport)
+                showTableImport = true
             } label: {
                 Label("表格导入打印", systemImage: "tablecells")
             }
@@ -885,8 +899,6 @@ struct WaybillGeneratorView: View {
             RecognizeSheet { entries in
                 DispatchQueue.main.async { store.receivers.append(contentsOf: entries) }
             }
-        case .tableImport:
-            TableImportPrintView()
         case .settings:
             WaybillSettingsView(sender: $store.sender)
         }

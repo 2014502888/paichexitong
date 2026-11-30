@@ -39,6 +39,7 @@ struct GongzuozhushouMainView: View {
                             entryButton("外网查询", color: green) { WaiwangView() }
                             entryButton("内网查询", color: yellow) { NeiwangView() }
                             entryButton("条码生成", color: teal) { DanhaoBarcodeView() }
+                            entryButton("打印助手", color: orange) { WaybillGeneratorView() }
                             entryButton("网址助手", color: Color(red: 1.0, green: 0.43, blue: 0.25)) { WangzhizhushouView() }
                             entryButton("远程开机", color: purple) { YuanchengkaijiView() }
 
@@ -106,6 +107,7 @@ struct GongzuozhushouMainView: View {
     private var yellow: Color { Color(red: 0.98, green: 0.66, blue: 0.15) }  // #F9A825
     private var purple: Color { Color(red: 0.61, green: 0.15, blue: 0.69) }  // #9C27B0
     private var teal: Color { Color(red: 0.0, green: 0.514, blue: 0.561) }   // #00838F 条码生成
+    private var orange: Color { Color(red: 1.0, green: 0.43, blue: 0.25) }   // #FF6E40 打印助手
 
     private func entryButton<D: View>(_ title: String, color: Color, @ViewBuilder destination: @escaping () -> D) -> some View {
         NavigationLink(destination: destination(), label: {

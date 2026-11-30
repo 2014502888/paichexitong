@@ -23,13 +23,11 @@ struct DanhaoBarcodeView: View {
     private enum DanhaoSheet: Identifiable {
         case detail(Int)
         case history
-        case generator
 
         var id: String {
             switch self {
             case .detail(let index): return "detail-\(index)"
             case .history: return "history"
-            case .generator: return "generator"
             }
         }
     }
@@ -73,14 +71,6 @@ struct DanhaoBarcodeView: View {
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 6) {
-                    Button {
-                        showSheet(.generator)
-                    } label: {
-                        Text("生成")
-                            .font(.subheadline)
-                            .foregroundColor(.blue)
-                    }
-
                     Button {
                         showSheet(.history)
                     } label: {
@@ -145,9 +135,6 @@ struct DanhaoBarcodeView: View {
 
             case .history:
                 DanhaoHistoryView()
-
-            case .generator:
-                WaybillGeneratorView()
             }
         }
         .overlay(exportingOverlay)

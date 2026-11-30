@@ -257,7 +257,6 @@ struct TableImportPrintView: View {
     // MARK: 页面
 
     var body: some View {
-        NavigationView {
             List {
                 importSection
                 pendingSection
@@ -266,13 +265,24 @@ struct TableImportPrintView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("表格导入打印")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .interactiveEdgeSwipeBack { presentationMode.wrappedValue.dismiss() }
+            .onAppear { FullScreenBack.install() }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("关闭") { presentationMode.wrappedValue.dismiss() }
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.body)
+                            .foregroundColor(.blue)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) { bottomBar }
-            // 这页是弹窗，App 最外层那条打印浮条会被它盖住；这里再挂一条同样的，
+            // 这页从打印助手推入，App 最外层那条打印浮条会被导航栏盖住；这里再挂一条同样的，
             // 打印/二次打印时在表格页里也能直接看到「已发送 x/y」
             .overlay(alignment: .top) { PrintBannerOverlay() }
             .sheet(item: $sheet) { kind in
@@ -308,8 +318,6 @@ struct TableImportPrintView: View {
                 alertItem = AlertItem(title: "打印失败", message: report)
                 // 不清 failureReport，store 还要靠它区分哪几行真没打出去
             }
-            .navigationViewStyle(.stack)
-        }
     }
 
     // MARK: 导入
