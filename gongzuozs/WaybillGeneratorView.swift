@@ -44,8 +44,6 @@ struct WaybillGeneratorView: View {
     @State private var showTableImport = false
     /// 设置页同样改成页内推入，不再压在弹窗上
     @State private var showSettings = false
-    /// 打印记录页，也是页内推入
-    @State private var showPrintLog = false
     /// 打印结束时正被弹窗/设置页压着：失败清单先存着，回到本页再补弹
     @State private var pendingFailureReport = ""
 
@@ -88,6 +86,7 @@ struct WaybillGeneratorView: View {
         case receiver(ReceiverEntry)
         case preview([WaybillRecord], Int)
         case recognize
+        case printLog
 
         static func == (lhs: GeneratorSheet, rhs: GeneratorSheet) -> Bool {
             lhs.id == rhs.id
@@ -101,6 +100,8 @@ struct WaybillGeneratorView: View {
                 return "preview-\(records.map { $0.waybillNo }.joined(separator: "-"))-\(index)"
             case .recognize:
                 return "recognize"
+            case .printLog:
+                return "printLog"
             }
         }
     }
@@ -168,14 +169,14 @@ struct WaybillGeneratorView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 14) {
+                        Button("记录") { open(.printLog) }
+                        Button("设置") { showSettings = true }
                         Button {
                             exportXLSX()
                         } label: {
                             Image(systemName: "square.and.arrow.up")
                         }
                         .disabled(generatedReceivers.isEmpty)
-                        Button("记录") { showPrintLog = true }
-                        Button("设置") { showSettings = true }
                     }
                 }
             }
@@ -197,12 +198,6 @@ struct WaybillGeneratorView: View {
                 }
                 .hidden()
             )
-            .background(
-                NavigationLink(destination: PrintLogView(), isActive: $showPrintLog) {
-                    EmptyView()
-                }
-                .hidden()
-            )
             .sheet(item: $activeSheet) { sheet in
                 sheetContent(sheet)
             }
@@ -218,9 +213,6 @@ struct WaybillGeneratorView: View {
                 if !showing { scheduleFlushPendingFailure() }
             }
             .onChange(of: showSettings) { showing in
-                if !showing { scheduleFlushPendingFailure() }
-            }
-            .onChange(of: showPrintLog) { showing in
                 if !showing { scheduleFlushPendingFailure() }
             }
             .onChange(of: showAlert) { showing in
@@ -239,7 +231,7 @@ struct WaybillGeneratorView: View {
                 // 表格导入页自己会弹同一份清单，这边不再重复弹
                 if showTableImport { return }
                 // 弹窗或子页压着：先存着，回到本页再补弹
-                if activeSheet != nil || showSettings || showPrintLog {
+                if activeSheet != nil || showSettings {
                     pendingFailureReport = report
                     return
                 }
@@ -911,7 +903,6 @@ struct WaybillGeneratorView: View {
               activeSheet == nil,
               !showTableImport,
               !showSettings,
-              !showPrintLog,
               !showAlert else { return }
         alertText = pendingFailureReport
         pendingFailureReport = ""
@@ -958,6 +949,12 @@ struct WaybillGeneratorView: View {
             RecognizeSheet { entries in
                 DispatchQueue.main.async { store.receivers.append(contentsOf: entries) }
             }
+        case .printLog:
+            // 记录页走下拉弹层：里面点进单轮明细还是导航推入，所以套一层 NavigationView
+            NavigationView {
+                PrintLogView()
+            }
+            .navigationViewStyle(.stack)
         }
     }
 
@@ -1691,6 +1688,14 @@ struct WaybillSettingsView: View {
     @Binding var sender: SenderProfile
     @Environment(\.presentationMode) private var presentationMode
     @State private var draft: SenderProfile
+    /// 改成下拉弹层的几个入口。面单排版要拖动元素、内部还会弹「新增自定义文字」，
+    /// 它一旦也套弹层就是 sheet 套 sheet（iOS16 会吞掉第二层），所以它单独保持页内推入。
+    @State private var editingEntry: SettingsEntry?
+
+    private enum SettingsEntry: String, Identifiable {
+        case sender, printerHost, postal, amp
+        var id: String { rawValue }
+    }
 
     init(sender: Binding<SenderProfile>) {
         _sender = sender
@@ -1701,9 +1706,7 @@ struct WaybillSettingsView: View {
         Form {
             // 1 寄件人信息
             Section {
-                NavigationLink(destination: SenderInfoSettingsView(draft: $draft, onCommit: { commit() })) {
-                    Text("编辑寄件人信息").foregroundColor(.blue)
-                }
+                entryRow("编辑寄件人信息", .sender)
             } header: {
                 Text("寄件人信息").foregroundColor(.primary)
             } footer: {
@@ -1726,9 +1729,7 @@ struct WaybillSettingsView: View {
 
             // 3 打印助手
             Section {
-                NavigationLink(destination: PrinterHostSettingsView()) {
-                    Text("编辑IP端口").foregroundColor(.blue)
-                }
+                entryRow("编辑IP端口", .printerHost)
             } header: {
                 Text("打印助手").foregroundColor(.primary)
             } footer: {
@@ -1754,9 +1755,7 @@ struct WaybillSettingsView: View {
 
             // 5 快递包裹/标准快递接口
             Section {
-                NavigationLink(destination: PostalApiSettingsView(draft: $draft, onCommit: { commit() })) {
-                    Text("编辑接口信息").foregroundColor(.blue)
-                }
+                entryRow("编辑接口信息", .postal)
             } header: {
                 Text("快递包裹/标准快递接口").foregroundColor(.primary)
             } footer: {
@@ -1767,9 +1766,7 @@ struct WaybillSettingsView: View {
 
             // 6 电商标快接口
             Section {
-                NavigationLink(destination: AmpApiSettingsView(draft: $draft, onCommit: { commit() })) {
-                    Text("编辑接口信息").foregroundColor(.blue)
-                }
+                entryRow("编辑接口信息", .amp)
             } header: {
                 Text("电商标快接口").foregroundColor(.primary)
             } footer: {
@@ -1798,8 +1795,44 @@ struct WaybillSettingsView: View {
                 }
             }
         }
+        .sheet(item: $editingEntry) { entry in
+            NavigationView {
+                sheetContent(entry)
+            }
+            .navigationViewStyle(.stack)
+        }
         .onDisappear {
             DispatchQueue.main.async { commit() }
+        }
+    }
+
+    /// 行样式跟原来的 NavigationLink 一致：右侧箭头提示还能进去
+    private func entryRow(_ title: String, _ entry: SettingsEntry) -> some View {
+        Button {
+            editingEntry = entry
+        } label: {
+            HStack {
+                Text(title).foregroundColor(.blue)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Color(UIColor.tertiaryLabel))
+            }
+        }
+    }
+
+    /// 弹层内容：这四个都是表单页，下拉关闭时各自 onDisappear 里会 commit
+    @ViewBuilder
+    private func sheetContent(_ entry: SettingsEntry) -> some View {
+        switch entry {
+        case .sender:
+            SenderInfoSettingsView(draft: $draft, onCommit: { commit() })
+        case .printerHost:
+            PrinterHostSettingsView()
+        case .postal:
+            PostalApiSettingsView(draft: $draft, onCommit: { commit() })
+        case .amp:
+            AmpApiSettingsView(draft: $draft, onCommit: { commit() })
         }
     }
 

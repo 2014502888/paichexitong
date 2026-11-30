@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - 打印记录列表
 
-/// 打印助手页工具栏「记录」进来的页面：
+/// 打印助手页工具栏「记录」弹出的下拉层：
 /// 每轮打印一行，显示时间、共几张、成功/失败多少；点进去看每张的单号、省份、地址
 struct PrintLogView: View {
     @ObservedObject private var log = PrintLogStore.shared
@@ -37,15 +37,7 @@ struct PrintLogView: View {
         .onAppear { FullScreenBack.install() }
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
-                Button {
-                    presentationMode.wrappedValue.dismiss()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.body)
-                        .foregroundColor(.blue)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
+                Button("关闭") { presentationMode.wrappedValue.dismiss() }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button("清空") { showClearAsk = true }

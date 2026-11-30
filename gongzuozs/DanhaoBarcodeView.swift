@@ -70,12 +70,12 @@ struct DanhaoBarcodeView: View {
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                HStack(spacing: 6) {
+                HStack(spacing: 16) {
                     Button {
                         showSheet(.history)
                     } label: {
                         Text("历史")
-                            .font(.subheadline)
+                            .font(.body)
                             .foregroundColor(.blue)
                     }
 
@@ -83,10 +83,8 @@ struct DanhaoBarcodeView: View {
                         showExportDialog = true
                     } label: {
                         Image(systemName: "square.and.arrow.up")
-                            .font(.subheadline)
+                            .font(.body)
                             .foregroundColor(codes.isEmpty ? Color.gray : Color.blue)
-                            .frame(width: 24, height: 28)
-                            .contentShape(Rectangle())
                     }
                     .disabled(codes.isEmpty)
                 }
