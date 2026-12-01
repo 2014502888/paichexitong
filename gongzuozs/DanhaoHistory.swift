@@ -120,7 +120,7 @@ struct DanhaoHistoryView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("返回") {
+                    Button("关闭") {
                         presentationMode.wrappedValue.dismiss()
                     }
                     .font(.body)

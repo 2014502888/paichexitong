@@ -1798,6 +1798,13 @@ struct WaybillSettingsView: View {
         .sheet(item: $editingEntry) { entry in
             NavigationView {
                 sheetContent(entry)
+                    // 下拉弹层左上角统一给一个蓝色「关闭」，点了就回设置页
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarLeading) {
+                            Button("关闭") { editingEntry = nil }
+                                .foregroundColor(.blue)
+                        }
+                    }
             }
             .navigationViewStyle(.stack)
         }
