@@ -24,15 +24,12 @@ struct NeiwangSessionInfoView: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(colorScheme == .dark ? .white : .black)
                 HStack {
-                    Button {
+                    // 和外网查询历史左上角一致：蓝色「关闭」，字号用按钮默认 body
+                    Button("关闭") {
                         presentationMode.wrappedValue.dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.body)
-                            .foregroundColor(.blue)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
                     }
+                    .font(.body)
+                    .foregroundColor(.blue)
                     Spacer()
                 }
             }
