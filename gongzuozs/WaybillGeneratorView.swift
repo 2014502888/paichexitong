@@ -1913,7 +1913,7 @@ struct RecognizeSheet: View {
                             if text.isEmpty {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("粘贴姓名[尾数]、手机号、单号、省市区地址，自动拆")
-                                    Text("支持多段：空行分隔或按「姓名[尾数]」行分段；13 位单号（1/8/9 开头）会自动认到对应收件人，行尾文字当内件。")
+                                    Text("支持多段：空行或按「姓名[尾数]」行分段；13位单号（1/8/9开头）会自动认到对应收件人，行尾文字当内件。")
                                 }
                                 .font(.footnote)
                                 .foregroundColor(.secondary)
@@ -1973,6 +1973,8 @@ struct RecognizeSheet: View {
                         }
                         .buttonStyle(BorderlessButtonStyle())
                         .disabled(!hasText)
+                        // 左右各缩进，空出「清空 / 粘贴」的位置，不铺满整行
+                        .padding(.horizontal, 34)
                     }
                     .padding(.vertical, 2)
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
