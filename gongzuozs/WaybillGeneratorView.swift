@@ -1315,6 +1315,8 @@ struct ReceiverEditorView: View {
                 VStack(spacing: 4) {
                     VStack(alignment: .leading, spacing: 8) {
                         ZStack(alignment: .topLeading) {
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
                             TextEditor(text: $pasteText)
                                 .font(.subheadline)
                                 .frame(height: 96)
@@ -1907,6 +1909,8 @@ struct RecognizeSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     // 输入框卡片：说明文字放在框内，有内容时隐藏
                     ZStack(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
                         TextEditor(text: $text)
                             .frame(minHeight: 170)
                         if text.isEmpty {
@@ -1921,11 +1925,6 @@ struct RecognizeSheet: View {
                             .allowsHitTesting(false)
                         }
                     }
-                    .padding(4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color(UIColor.secondarySystemGroupedBackground))
-                    )
 
                     // 清空 / 粘贴：紧贴输入框下面
                     HStack(spacing: 12) {
@@ -1953,7 +1952,6 @@ struct RecognizeSheet: View {
                         }
                         .buttonStyle(BorderlessButtonStyle())
                     }
-                    .padding(.horizontal, 4)
 
                     // 批量识别：单独一行，紧贴清空/粘贴；左右缩进空出清空/粘贴的位置
                     Button {
@@ -2021,7 +2019,7 @@ struct RecognizeSheet: View {
                         )
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 16)
                 .padding(.top, 6)
                 .padding(.bottom, 24)
             }
