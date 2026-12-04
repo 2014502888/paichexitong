@@ -1904,7 +1904,7 @@ struct RecognizeSheet: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(footer: Text("支持多段：空行分隔或按「姓名[尾数]」行分段；13 位单号（1/8/9 开头）会自动认到对应收件人，行尾文字当内件。")) {
+                Section {
                     ZStack(alignment: .topLeading) {
                         TextEditor(text: $text)
                             .frame(minHeight: 180)
@@ -1917,8 +1917,12 @@ struct RecognizeSheet: View {
                                 .allowsHitTesting(false)
                         }
                     }
-
+                } footer: {
+                    Text("支持多段：空行分隔或按「姓名[尾数]」行分段；13 位单号（1/8/9 开头）会自动认到对应收件人，行尾文字当内件。")
+                }
+                Section {
                     // 输入框下面一行：左「清空」（有内容红色、无内容灰）、右「粘贴」（蓝色）
+                    // 清空/粘贴/批量识别不跟输入框共用卡片背景，浮在输入框下面
                     HStack(spacing: 12) {
                         Button {
                             text = ""
@@ -1944,6 +1948,8 @@ struct RecognizeSheet: View {
                         }
                         .buttonStyle(BorderlessButtonStyle())
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
 
                     // 批量识别：左右各留 34pt 避开「清空 / 粘贴」，防止误按
                     Button {
@@ -1960,6 +1966,8 @@ struct RecognizeSheet: View {
                     .buttonStyle(BorderlessButtonStyle())
                     .disabled(!hasText)
                     .padding(.horizontal, 34)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
                 if !results.isEmpty {
                     Section(header: Text("识别结果（\(results.count) 条）")) {
