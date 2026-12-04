@@ -160,19 +160,19 @@ struct DanhaoBarcodeView: View {
                     onPaste: { _ in resetCaretToken += 1 }
                 )
             }
-            .frame(height: 200)
+            .frame(height: 250)
 
             HStack(spacing: 6) {
                 if showsInputHint {
                     if inputIsEmpty {
-                        Text("单号（每行一个，13 位，9/8/1 开头）")
+                        Text("单号（每行一个，自动过滤中文）")
                     } else {
                         Text(inputHint)
                     }
                 } else {
                     Text("已生成 \(codes.count) 个")
                     if skippedCount > 0 {
-                        Text("（跳过 \(skippedCount) 行格式不符）")
+                        Text("（跳过 \(skippedCount) 个非正确单号）")
                     }
                 }
             }
@@ -316,23 +316,32 @@ struct DanhaoBarcodeView: View {
         inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// 实时统计输入框里的有效单号与格式不符行数（不点生成也能看到准备情况）
-    private var liveStats: (valid: Int, skipped: Int) {
-        var valid = 0
-        var skipped = 0
-        for rawLine in inputText.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty { continue }
-            if isValidDanhao(line) {
-                valid += 1
-            } else {
-                skipped += 1
-            }
-        }
-        return (valid, skipped)
+    /// 输入统计（解析粒度对齐外网查询）：去重后的有效单号、非正确单号个数、重复条数
+    private struct DanhaoInputStats {
+        var valid: [String] = []
+        var invalid: Int = 0
+        var duplicate: Int = 0
     }
 
-    private var liveValidCount: Int { liveStats.valid }
+    /// 解析直接复用外网查询同一套（WaiwangTrackParsing.parseInputDetailed）：
+    /// 按空白/逗号/分号切片段 → 提取连续数字段 → 13 位 1/8/9 有效、14 位判错、
+    /// 15 位以上取最后一个 13 位子串（兼容「单号+重量」粘连）、自动过滤中文；再做去重统计
+    private var liveStats: DanhaoInputStats {
+        let (parsed, invalid) = WaiwangTrackParsing.parseInputDetailed(inputText)
+        var stats = DanhaoInputStats()
+        var seen = Set<String>()
+        for code in parsed {
+            if seen.insert(code).inserted {
+                stats.valid.append(code)
+            } else {
+                stats.duplicate += 1
+            }
+        }
+        stats.invalid = invalid
+        return stats
+    }
+
+    private var liveValidCount: Int { liveStats.valid.count }
 
     /// codes 非空且输入框没被改过 → 显示「已生成」；输入一改就回到「准备生成」提示
     private var showsInputHint: Bool {
@@ -340,47 +349,32 @@ struct DanhaoBarcodeView: View {
     }
 
     private var inputHintIsWarning: Bool {
-        liveStats.valid == 0 && liveStats.skipped > 0
+        let stats = liveStats
+        return stats.valid.isEmpty && stats.invalid > 0
     }
 
     private var inputHint: String {
         let stats = liveStats
-        if stats.valid > 0 {
-            return stats.skipped > 0
-                ? "\(stats.valid) 个有效单号准备生成，\(stats.skipped) 个格式不对"
-                : "\(stats.valid) 个有效单号准备生成"
+        if !stats.valid.isEmpty {
+            var s = "\(stats.valid.count) 个有效单号准备生成"
+            if stats.invalid > 0 { s += "，\(stats.invalid) 个非正确单号" }
+            if stats.duplicate > 0 { s += "，\(stats.duplicate) 个单号重复" }
+            return s
         }
-        return "\(stats.skipped) 个格式不对"
-    }
-
-    private func isValidDanhao(_ text: String) -> Bool {
-        guard text.count == 13 else { return false }
-        for ch in text {
-            guard ch >= "0", ch <= "9" else { return false }
-        }
-        guard let first = text.first else { return false }
-        return "981".contains(first)
+        return "\(stats.invalid) 个非正确单号"
     }
 
     private func generate() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
-        var valid: [String] = []
-        var skipped = 0
-        for rawLine in inputText.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty { continue }
-            if isValidDanhao(line) {
-                valid.append(line)
-            } else {
-                skipped += 1
-            }
-        }
+        // 解析 + 去重（与外网查询同一套；重复单号只生成一张，重复条数在提示行显示）
+        let stats = liveStats
+        let valid = stats.valid
 
         withAnimation {
             codes = valid
-            skippedCount = skipped
+            skippedCount = stats.invalid
         }
         generatedText = inputText
 
