@@ -2021,8 +2021,8 @@ struct RecognizeSheet: View {
                         )
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
                 .padding(.bottom, 24)
             }
             .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
