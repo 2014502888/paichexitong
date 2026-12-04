@@ -493,6 +493,9 @@ struct NeiwangView: View {
                 }
             }
             .font(.subheadline).foregroundColor(.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity, alignment: .center)
             .padding(.top, 6)
             .padding(.bottom, 8)
 

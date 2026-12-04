@@ -188,6 +188,9 @@ struct WaiwangView: View {
             }
             .font(.subheadline)
             .foregroundColor(.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity, alignment: .center)
 
             // 第一行：清空（最左） | 并发（居中） | 粘贴（最右）
             // 清空与粘贴从导航栏下移到本行；左右两侧各占 maxWidth 一半，保证并发真正居中

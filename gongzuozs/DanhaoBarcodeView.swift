@@ -180,6 +180,7 @@ struct DanhaoBarcodeView: View {
             .foregroundColor(inputHintIsWarning && showsInputHint && !inputIsEmpty ? .orange : .primary)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, alignment: .center)
 
             HStack(spacing: 12) {
                 Button {

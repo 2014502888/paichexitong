@@ -1912,7 +1912,7 @@ struct RecognizeSheet: View {
                         RoundedRectangle(cornerRadius: 10)
                             .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
                         TextEditor(text: $text)
-                            .frame(minHeight: 170)
+                            .frame(height: 170)
                         if text.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("粘贴姓名[尾数]、手机号、单号、省市区地址，自动拆")
