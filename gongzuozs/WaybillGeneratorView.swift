@@ -1913,7 +1913,7 @@ struct RecognizeSheet: View {
                             if text.isEmpty {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("粘贴姓名[尾数]、手机号、单号、省市区地址，自动拆")
-                                    Text("支持多段：空行或按「姓名[尾数]」行分段；13位单号（1/8/9开头）会自动认到对应收件人，行尾文字当内件。")
+                                    Text("多段：空行或按「姓名[尾数]」行分段；13位单号（1/8/9开头）会自动认到对应收件人，行尾文字当内件。")
                                 }
                                 .font(.footnote)
                                 .foregroundColor(.secondary)
