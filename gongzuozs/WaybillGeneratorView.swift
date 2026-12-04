@@ -378,6 +378,12 @@ struct WaybillGeneratorView: View {
                     .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !receiver.skuName.isEmpty {
+                Text("内件 \(receiver.skuName)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, 4)
     }
@@ -564,6 +570,12 @@ struct WaybillGeneratorView: View {
                     .font(.caption)
                     .fontWeight(.semibold)
                     .foregroundColor(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !receiver.skuName.isEmpty {
+                Text("内件 \(receiver.skuName)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
@@ -1280,6 +1292,8 @@ struct ReceiverEditorView: View {
     @State private var draft: ReceiverEntry
     @State private var pasteText = ""
     @State private var editorKey = 0
+    /// 内件是否打印：全局一个开关，面单排版里那个也是它
+    @ObservedObject private var printOptions = WaybillPrintOptions.shared
     var onSave: (ReceiverEntry) -> Void
     @Environment(\.presentationMode) private var presentationMode
 
@@ -1415,12 +1429,21 @@ struct ReceiverEditorView: View {
                         }
                     }
 
-                    // 内件
+                    // 内件（右边开关 = 面单上打不打印内件，与「面单排版 → 内件 → 打印内件内容」是同一个）
                     boxed {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("内件")
-                                .font(.subheadline)
-                                .foregroundColor(.primary)
+                            HStack(spacing: 8) {
+                                Text("内件")
+                                    .font(.subheadline)
+                                    .foregroundColor(.primary)
+                                Spacer(minLength: 8)
+                                Text(printOptions.printNeijian ? "打印" : "不打印")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Toggle("", isOn: $printOptions.printNeijian)
+                                    .labelsHidden()
+                                    .scaleEffect(0.85)
+                            }
                             borderedField("商品名称 / 规格", text: $draft.skuName)
                         }
                     }
@@ -1520,6 +1543,9 @@ struct ReceiverEditorView: View {
         if !first.city.isEmpty { draft.city = first.city }
         if !first.county.isEmpty { draft.county = first.county }
         if !first.address.isEmpty { draft.address = first.address }
+        // 单号、内件只在原来是空的时候才填，避免把手填的覆盖掉
+        if draft.waybillNo.isEmpty, !first.waybillNo.isEmpty { draft.waybillNo = first.waybillNo }
+        if draft.skuName.isEmpty, !first.skuName.isEmpty { draft.skuName = first.skuName }
     }
 
     private var hasDraftContent: Bool {
@@ -1937,6 +1963,16 @@ struct RecognizeSheet: View {
                                 Text(entry.displayMobile.isEmpty ? "未识别到手机号" : entry.displayMobile)
                                     .font(.caption)
                                     .foregroundColor(.primary)
+                                if !entry.waybillNo.isEmpty {
+                                    Text("单号：\(entry.waybillNo)")
+                                        .font(.caption)
+                                        .foregroundColor(.blue)
+                                }
+                                if !entry.skuName.isEmpty {
+                                    Text("内件：\(entry.skuName)")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
                                 Text([entry.prov, entry.city, entry.county, entry.address]
                                         .filter { !$0.isEmpty }
                                         .joined(separator: " "))

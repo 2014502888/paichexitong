@@ -391,3 +391,33 @@ enum PostalWaybillService {
         )
     }
 }
+
+// MARK: - 打印选项（全局）
+
+/// 内件是否打印：编辑页和「面单排版 → 内件」共用同一个开关，改一处两处同步。
+/// 渲染器和打印任务在后台线程读，直接走 UserDefaults，避免跨线程读 @Published。
+final class WaybillPrintOptions: ObservableObject {
+
+    static let shared = WaybillPrintOptions()
+
+    private static let neijianKey = "waybill.neijian.print"
+
+    @Published var printNeijian: Bool {
+        didSet { UserDefaults.standard.set(printNeijian, forKey: Self.neijianKey) }
+    }
+
+    private init() {
+        if UserDefaults.standard.object(forKey: Self.neijianKey) == nil {
+            printNeijian = true
+            UserDefaults.standard.set(true, forKey: Self.neijianKey)
+        } else {
+            printNeijian = UserDefaults.standard.bool(forKey: Self.neijianKey)
+        }
+    }
+
+    /// 默认打印；关掉后所有面单都不印内件（打印请求的 nj 也传空）
+    static var isPrintNeijian: Bool {
+        if UserDefaults.standard.object(forKey: neijianKey) == nil { return true }
+        return UserDefaults.standard.bool(forKey: neijianKey)
+    }
+}

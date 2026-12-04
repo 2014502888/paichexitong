@@ -297,8 +297,10 @@ final class PrintJobCenter: ObservableObject {
         }
 
         // pd 只传面单类型（快递包裹/标准快递/电商标快）；内件单独走 nj，
-        // 电脑端汇总表里「产品」和「内件」是两列，不再混着记
-        let inner = record.receiver.skuName.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 电脑端汇总表里「产品」和「内件」是两列，不再混着记；内件开关关掉时传空
+        let inner = WaybillPrintOptions.isPrintNeijian
+            ? record.receiver.skuName.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
 
         return URL(string: "http://\(host)/print"
                    + "?i=\(idx)&n=\(total)"

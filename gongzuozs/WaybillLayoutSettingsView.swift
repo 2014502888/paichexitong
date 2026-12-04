@@ -106,6 +106,8 @@ struct WaybillLayoutSettingsView: View {
     @State private var newDraft: WaybillCustomText?
     /// 打字时的延迟重画任务
     @State private var pendingRedraw: DispatchWorkItem? = nil
+    /// 内件是否打印：全局一个开关，编辑页里那个也是它
+    @ObservedObject private var printOptions = WaybillPrintOptions.shared
 
     private let previewHeight: CGFloat = 380
     /// 固定按 76×130 的比例算宽度，不跟着容器尺寸变
@@ -218,6 +220,10 @@ struct WaybillLayoutSettingsView: View {
                     }
                     if t.hasFont && t.canBold {
                         Toggle("加粗", isOn: boldBinding(t))
+                    }
+                    // 内件专用：全局开关，和编辑页「内件」右边那个是同一个
+                    if t.name == WaybillLayoutStore.neijianName {
+                        Toggle("打印内件内容", isOn: $printOptions.printNeijian)
                     }
                     if t.canFlip {
                         Toggle("翻转（左边看正序）", isOn: flipBinding(t))
@@ -369,7 +375,7 @@ struct WaybillLayoutSettingsView: View {
             return "分拣码（大头笔）是打印上去的字，字号和加粗都能调。"
         }
         if t.name == WaybillLayoutStore.neijianName {
-            return "内件内容在每条运单里填，这里只管位置、字号、加粗。默认位置已往左收 2mm。"
+            return "内件内容在每条运单里填，这里只管位置、字号、加粗和打不打印。默认位置已往左收 2mm。"
         }
         return ""
     }

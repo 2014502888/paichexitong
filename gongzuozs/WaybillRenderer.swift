@@ -126,7 +126,7 @@ enum WaybillRenderer {
             "waybill_no": record.waybillNo,
             "route_code": record.routeCode,
             "mark_dest": record.markDest,
-            "sku_name": record.receiver.skuName,
+            "sku_name": WaybillPrintOptions.isPrintNeijian ? record.receiver.skuName : "",
             "YYS": "已验视",
             "order_sn": "",
             "Date": df.string(from: now),
