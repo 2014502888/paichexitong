@@ -187,7 +187,7 @@ struct WaiwangView: View {
                 }
             }
             .font(.subheadline)
-            .foregroundColor(.secondary)
+            .foregroundColor(.primary)
 
             // 第一行：删除（最左） | 并发（居中） | 粘贴（最右）
             // 删除与粘贴从导航栏下移到本行；左右两侧各占 maxWidth 一半，保证并发真正居中
@@ -195,11 +195,11 @@ struct WaiwangView: View {
                 Button {
                     clearInput()
                 } label: {
-                    Text("删除")
+                    Text("清空")
                         .font(.body)
-                        .foregroundColor(.blue)
+                        .foregroundColor(engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.gray : Color.red)
                 }
-                .disabled(inputLocked)
+                .disabled(inputLocked || engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .opacity(inputLocked ? 0.35 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -222,7 +222,7 @@ struct WaiwangView: View {
 
                     Text("\(activeConcurrency)并发")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(.primary)
                         .frame(minWidth: 44)
 
                     Button {
@@ -322,11 +322,11 @@ struct WaiwangView: View {
             if engine.isRequerying {
                 Text("二次查询 \(engine.requeryCompleted) / \(engine.requeryTotal)")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary)
             } else {
                 Text("\(engine.completed) / \(engine.total)")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary)
             }
         }
         .padding(.horizontal)
@@ -340,7 +340,7 @@ struct WaiwangView: View {
             HStack {
                 Text("成功 \(engine.successCount) 条，异常 \(engine.abnormalCount) 条，失败 \(engine.failedCount) 条，重复 \(engine.duplicateCount) 条")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary)
                 Spacer()
                 // 排序按钮只在成功标签页显示
                 if selectedTab == .success {

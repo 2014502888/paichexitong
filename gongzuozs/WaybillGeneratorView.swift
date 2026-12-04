@@ -1312,9 +1312,9 @@ struct ReceiverEditorView: View {
                         // 不用 Button：Form 的 Section 会把整块当一行 cell 抢走按钮点击，
                         // 导致点删除/清空被「粘贴」接走，这里改用 contentShape + onTapGesture
                         HStack(spacing: 12) {
-                            Text("删除")
+                            Text("清空")
                                 .font(.body)
-                                .foregroundColor(pasteText.isEmpty ? Color.blue.opacity(0.35) : Color.blue)
+                                .foregroundColor(pasteText.isEmpty ? Color.gray : Color.red)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -1855,7 +1855,18 @@ struct RecognizeSheet: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var text = ""
     @State private var results: [ReceiverEntry] = []
-    @State private var recognized = false
+
+    private var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hasText: Bool { !trimmedText.isEmpty }
+
+    private func pasteFromClipboard() {
+        guard let str = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty else { return }
+        if trimmedText.isEmpty {
+            text = str
+        } else {
+            text += "\n" + str
+        }
+    }
 
     var body: some View {
         NavigationView {
@@ -1873,6 +1884,49 @@ struct RecognizeSheet: View {
                                 .allowsHitTesting(false)
                         }
                     }
+
+                    // 输入框下面一行：左「清空」（有内容红色、无内容灰）、右「粘贴」（蓝色）
+                    HStack(spacing: 12) {
+                        Button {
+                            text = ""
+                            results = []
+                        } label: {
+                            Text("清空")
+                                .font(.body)
+                                .foregroundColor(hasText ? Color.red : Color.gray)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(BorderlessButtonStyle())
+                        .disabled(!hasText)
+
+                        Button {
+                            pasteFromClipboard()
+                        } label: {
+                            Text("粘贴")
+                                .font(.body)
+                                .foregroundColor(.blue)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(BorderlessButtonStyle())
+                    }
+
+                    // 批量识别：左右各留 34pt 避开「清空 / 粘贴」，防止误按
+                    Button {
+                        results = WaybillRecognizer.parseBlocks(text)
+                    } label: {
+                        Text("批量识别")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(hasText ? Color.blue : Color.gray.opacity(0.35))
+                            .foregroundColor(hasText ? .white : .gray)
+                            .cornerRadius(10)
+                    }
+                    .buttonStyle(BorderlessButtonStyle())
+                    .disabled(!hasText)
+                    .padding(.horizontal, 34)
                 }
                 if !results.isEmpty {
                     Section(header: Text("识别结果（\(results.count) 条）")) {
@@ -1902,27 +1956,21 @@ struct RecognizeSheet: View {
                     Button("取消") { presentationMode.wrappedValue.dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    if recognized {
-                        Button("全部添加") {
-                            onRecognized(results)
-                            presentationMode.wrappedValue.dismiss()
-                        }
-                        .disabled(results.isEmpty)
-                    } else {
-                        Button("识别") {
-                            results = WaybillRecognizer.parseBlocks(text)
-                            recognized = true
-                        }
-                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    // 去掉「识别」：右上角常驻「全部添加」，无内容置灰、有内容蓝色，点了直接识别并全部填入
+                    Button {
+                        let parsed = results.isEmpty ? WaybillRecognizer.parseBlocks(text) : results
+                        onRecognized(parsed)
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Text("全部添加")
+                            .foregroundColor(hasText ? Color.blue : Color.gray)
                     }
+                    .disabled(!hasText)
                 }
             }
             .onChange(of: text) { _ in
-                // 识别过之后又改了文本：旧结果作废，否则「全部添加」加进去的是上一版内容
-                if recognized {
-                    recognized = false
-                    results = []
-                }
+                // 识别过之后又改了文本：旧结果作废，避免「全部添加 / 结果列表」还是上一版内容
+                if !results.isEmpty { results = [] }
             }
         }
         .navigationViewStyle(.stack)

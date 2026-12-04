@@ -185,12 +185,13 @@ struct DanhaoBarcodeView: View {
                 Button {
                     clearInput()
                 } label: {
-                    Text("删除")
+                    Text("清空")
                         .font(.body)
-                        .foregroundColor(.blue)
+                        .foregroundColor(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.gray : Color.red)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button {
                     pasteFromClipboard()
                 } label: {

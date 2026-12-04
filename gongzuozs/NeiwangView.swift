@@ -409,39 +409,23 @@ struct NeiwangView: View {
         .ignoresSafeArea(.keyboard)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // 🆕 返回：导航栏左侧（状态栏正下方）
+            // 🆕 返回 + 设置：导航栏左侧（设置从右上角移过来，与返回同一侧）
             ToolbarItem(placement: .navigationBarLeading) {
-                Button {
-                    if keyboardVisible {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    } else {
-                        presentationMode.wrappedValue.dismiss()
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.body)
-                        .foregroundColor(.blue)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-            }
-            // 清空按钮已下移到输入区（与「并发」同一行的最左边，文字改为「删除」）
-            // 🆕 设置：导航栏右侧（伪装参数页入口）；粘贴已下移到输入区「并发」同一行
-            ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 16) {
-                    // 🆕 导出：齿轮左边，分享图标（与外网查询导航栏一致），尺寸跟随齿轮 28×28
                     Button {
-                        exportXLSX()
+                        if keyboardVisible {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        } else {
+                            presentationMode.wrappedValue.dismiss()
+                        }
                     } label: {
-                        Image(systemName: "square.and.arrow.up")
+                        Image(systemName: "chevron.left")
                             .font(.body)
-                            // 无结果时直接显示灰色（disabled 只拦点击，不会自动变灰）
-                            .foregroundColor(engine.results.isEmpty ? Color.gray : Color.blue)
+                            .foregroundColor(.blue)
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
-                    .disabled(engine.results.isEmpty)
-                    // 🆕 设置：右上角（伪装参数页入口），图标与左右导航栏图标对齐
+                    // 🆕 设置：伪装参数页入口（与导出对换位置后移到左边）
                     Button {
                         showSessionInfo = true
                     } label: {
@@ -452,6 +436,21 @@ struct NeiwangView: View {
                             .contentShape(Rectangle())
                     }
                 }
+            }
+            // 清空按钮已下移到输入区（与「并发」同一行的最左边，文字改为「清空」）
+            // 🆕 导出：导航栏最右上角（与外网查询一致）
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    exportXLSX()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.body)
+                        // 无结果时直接显示灰色（disabled 只拦点击，不会自动变灰）
+                        .foregroundColor(engine.results.isEmpty ? Color.gray : Color.blue)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .disabled(engine.results.isEmpty)
             }
         }
         .sheet(item: $selectedResult) { r in NeiwangDetailSheet(result: r) }
@@ -493,7 +492,7 @@ struct NeiwangView: View {
                     Text("\(nums.count) 个准备查询")
                 }
             }
-            .font(.subheadline).foregroundColor(.secondary)
+            .font(.subheadline).foregroundColor(.primary)
             .padding(.top, 6)
             .padding(.bottom, 8)
 
@@ -502,12 +501,12 @@ struct NeiwangView: View {
                 Button {
                     clearInput()
                 } label: {
-                    Text("删除")
+                    Text("清空")
                         .font(.body)
-                        .foregroundColor(.blue)
+                        .foregroundColor(engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.gray : Color.red)
                 }
-                .disabled(engine.inputText.isEmpty)
-                .opacity(engine.inputText.isEmpty ? 0.35 : 1)
+                .disabled(engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity(engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.35 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 // 🆕 并发数调节（查询中锁定，1~20，默认 2），位置与外网查询一致
@@ -523,7 +522,7 @@ struct NeiwangView: View {
 
                     Text("\(engine.concurrency)并发")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(.primary)
                         .frame(minWidth: 44)
 
                     Button {
@@ -610,7 +609,7 @@ struct NeiwangView: View {
     private var progressBar: some View {
         VStack(spacing: 4) {
             ProgressView(value: Double(engine.completed), total: Double(max(engine.total, 1))).tint(.blue)
-            Text("\(engine.completed) / \(engine.total)").font(.caption).foregroundColor(.secondary)
+            Text("\(engine.completed) / \(engine.total)").font(.caption).foregroundColor(.primary)
         }
         .padding(.horizontal).padding(.bottom, 6)
     }
@@ -618,7 +617,7 @@ struct NeiwangView: View {
     private var statsAndTabs: some View {
         VStack(spacing: 8) {
             Text("成功 \(engine.successResults.count)，失败 \(engine.failedResults.count)，重复 \(engine.duplicateResults.count)")
-                .font(.caption).foregroundColor(.secondary)
+                .font(.caption).foregroundColor(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
             Picker("结果", selection: $selectedTab) {
