@@ -267,7 +267,6 @@ struct WaiwangView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: inRequeryMode ? "arrow.clockwise" : "magnifyingglass")
-                            .imageScale(.small)
                         Text(inRequeryMode ? "二次查询" : "查询")
                     }
                     .font(.headline)

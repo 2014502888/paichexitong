@@ -207,8 +207,11 @@ struct DanhaoBarcodeView: View {
             Button {
                 generate()
             } label: {
-                Text("生成")
-                    .font(.headline)
+                HStack(spacing: 8) {
+                    Image(systemName: "barcode")
+                    Text("生成")
+                }
+                .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(liveValidCount > 0 ? Color.blue : Color.gray.opacity(0.35))
