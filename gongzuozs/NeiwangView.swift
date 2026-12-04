@@ -409,23 +409,27 @@ struct NeiwangView: View {
         .ignoresSafeArea(.keyboard)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // 🆕 返回 + 设置：导航栏左侧（设置从右上角移过来，与返回同一侧）
+            // 🆕 返回：导航栏左侧
             ToolbarItem(placement: .navigationBarLeading) {
-                HStack(spacing: 16) {
-                    Button {
-                        if keyboardVisible {
-                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        } else {
-                            presentationMode.wrappedValue.dismiss()
-                        }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.body)
-                            .foregroundColor(.blue)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                Button {
+                    if keyboardVisible {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    } else {
+                        presentationMode.wrappedValue.dismiss()
                     }
-                    // 🆕 设置：伪装参数页入口（与导出对换位置后移到左边）
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.body)
+                        .foregroundColor(.blue)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+            }
+            // 清空按钮已下移到输入区（与「并发」同一行的最左边，文字改为「清空」）
+            // 🆕 设置 + 导出：右上角，设置在导出左边，导出在最右上角
+            ToolbarItem(placement: .navigationBarTrailing) {
+                HStack(spacing: 16) {
+                    // 🆕 设置：伪装参数页入口
                     Button {
                         showSessionInfo = true
                     } label: {
@@ -435,22 +439,18 @@ struct NeiwangView: View {
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
+                    Button {
+                        exportXLSX()
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.body)
+                            // 无结果时直接显示灰色（disabled 只拦点击，不会自动变灰）
+                            .foregroundColor(engine.results.isEmpty ? Color.gray : Color.blue)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(engine.results.isEmpty)
                 }
-            }
-            // 清空按钮已下移到输入区（与「并发」同一行的最左边，文字改为「清空」）
-            // 🆕 导出：导航栏最右上角（与外网查询一致）
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    exportXLSX()
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.body)
-                        // 无结果时直接显示灰色（disabled 只拦点击，不会自动变灰）
-                        .foregroundColor(engine.results.isEmpty ? Color.gray : Color.blue)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .disabled(engine.results.isEmpty)
             }
         }
         .sheet(item: $selectedResult) { r in NeiwangDetailSheet(result: r) }

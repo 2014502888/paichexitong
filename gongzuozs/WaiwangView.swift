@@ -200,7 +200,7 @@ struct WaiwangView: View {
                         .foregroundColor(engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.gray : Color.red)
                 }
                 .disabled(inputLocked || engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .opacity(inputLocked ? 0.35 : 1)
+                .opacity((inputLocked || engine.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ? 0.35 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 // 并发数调节（查询/重查中锁定；失败页调二次查询并发，其他页调首查并发）

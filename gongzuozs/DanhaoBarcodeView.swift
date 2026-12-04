@@ -192,6 +192,7 @@ struct DanhaoBarcodeView: View {
                         .contentShape(Rectangle())
                 }
                 .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.35 : 1)
                 Button {
                     pasteFromClipboard()
                 } label: {
