@@ -1976,8 +1976,8 @@ struct RecognizeSheet: View {
                         // 左右各缩进，空出「清空 / 粘贴」的位置，不铺满整行
                         .padding(.horizontal, 34)
                     }
-                    .padding(.vertical, 2)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .padding(.bottom, 2)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
