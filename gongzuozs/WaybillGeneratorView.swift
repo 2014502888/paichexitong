@@ -1905,67 +1905,77 @@ struct RecognizeSheet: View {
         NavigationView {
             Form {
                 Section {
-                    ZStack(alignment: .topLeading) {
-                        TextEditor(text: $text)
-                            .frame(minHeight: 180)
-                        if text.isEmpty {
-                            Text("粘贴姓名[尾数]、手机号、单号、省市区地址，自动拆到下面")
+                    VStack(alignment: .leading, spacing: 6) {
+                        // 输入框卡片：说明文字放在框内，有内容时隐藏
+                        ZStack(alignment: .topLeading) {
+                            TextEditor(text: $text)
+                                .frame(minHeight: 170)
+                            if text.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("粘贴姓名[尾数]、手机号、单号、省市区地址，自动拆")
+                                    Text("支持多段：空行分隔或按「姓名[尾数]」行分段；13 位单号（1/8/9 开头）会自动认到对应收件人，行尾文字当内件。")
+                                }
                                 .font(.footnote)
                                 .foregroundColor(.secondary)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 8)
                                 .allowsHitTesting(false)
+                            }
                         }
-                    }
-                } footer: {
-                    Text("支持多段：空行分隔或按「姓名[尾数]」行分段；13 位单号（1/8/9 开头）会自动认到对应收件人，行尾文字当内件。")
-                }
-                Section {
-                    // 输入框下面一行：左「清空」（有内容红色、无内容灰）、右「粘贴」（蓝色）
-                    // 清空/粘贴/批量识别不跟输入框共用卡片背景，浮在输入框下面
-                    HStack(spacing: 12) {
-                        Button {
-                            text = ""
-                            results = []
-                        } label: {
-                            Text("清空")
-                                .font(.body)
-                                .foregroundColor(hasText ? Color.red : Color.gray)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(BorderlessButtonStyle())
-                        .disabled(!hasText)
+                        .padding(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color(UIColor.secondarySystemGroupedBackground))
+                        )
 
-                        Button {
-                            pasteFromClipboard()
-                        } label: {
-                            Text("粘贴")
-                                .font(.body)
-                                .foregroundColor(.blue)
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(BorderlessButtonStyle())
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                        // 清空 / 粘贴：紧贴输入框下面
+                        HStack(spacing: 12) {
+                            Button {
+                                text = ""
+                                results = []
+                            } label: {
+                                Text("清空")
+                                    .font(.body)
+                                    .foregroundColor(hasText ? Color.red : Color.gray)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(BorderlessButtonStyle())
+                            .disabled(!hasText)
 
-                    // 批量识别：左右各留 34pt 避开「清空 / 粘贴」，防止误按
-                    Button {
-                        results = WaybillRecognizer.parseBlocks(text)
-                    } label: {
-                        Text("批量识别")
+                            Button {
+                                pasteFromClipboard()
+                            } label: {
+                                Text("粘贴")
+                                    .font(.body)
+                                    .foregroundColor(.blue)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(BorderlessButtonStyle())
+                        }
+                        .padding(.horizontal, 4)
+
+                        // 批量识别：单独一行，紧贴清空/粘贴
+                        Button {
+                            results = WaybillRecognizer.parseBlocks(text)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "magnifyingglass")
+                                Text("批量识别")
+                            }
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .background(hasText ? Color.blue : Color.gray.opacity(0.35))
                             .foregroundColor(hasText ? .white : .gray)
                             .cornerRadius(10)
+                        }
+                        .buttonStyle(BorderlessButtonStyle())
+                        .disabled(!hasText)
                     }
-                    .buttonStyle(BorderlessButtonStyle())
-                    .disabled(!hasText)
-                    .padding(.horizontal, 34)
+                    .padding(.vertical, 2)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
