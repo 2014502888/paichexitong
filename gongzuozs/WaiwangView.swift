@@ -73,7 +73,7 @@ struct WaiwangView: View {
                         .contentShape(Rectangle())
                 }
             }
-            // 清空按钮已下移到输入区（与「并发」同一行的最左边，文字改为「删除」）
+            // 清空按钮已下移到输入区（与「并发」同一行的最左边，文字改为「清空」）
             // 🆕 多选/导出：导航栏右侧（状态栏正下方、右上角，与内网查询一致）
             ToolbarItem(placement: .navigationBarTrailing) {
                 if selectionMode {
@@ -189,8 +189,8 @@ struct WaiwangView: View {
             .font(.subheadline)
             .foregroundColor(.primary)
 
-            // 第一行：删除（最左） | 并发（居中） | 粘贴（最右）
-            // 删除与粘贴从导航栏下移到本行；左右两侧各占 maxWidth 一半，保证并发真正居中
+            // 第一行：清空（最左） | 并发（居中） | 粘贴（最右）
+            // 清空与粘贴从导航栏下移到本行；左右两侧各占 maxWidth 一半，保证并发真正居中
             HStack(spacing: 12) {
                 Button {
                     clearInput()
@@ -303,7 +303,7 @@ struct WaiwangView: View {
                     }
                 }
             }
-            // 查询行不再撑满整屏：左边收在「删除」两字之后、右边收在「粘贴」两字之前（两字各约 34pt）
+            // 查询行不再撑满整屏：左边收在「清空」两字之后、右边收在「粘贴」两字之前（两字各约 34pt）
             .padding(.horizontal, 34)
         }
         .padding(.horizontal)
@@ -410,7 +410,7 @@ struct WaiwangView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal)
             // 二次查询期间页签保持可点：随时能切去看成功/异常/重复页
-            // （输入框、删除、粘贴、历史、多选、导出仍在重查期间灰置不可点）
+            // （输入框、清空、粘贴、历史、多选、导出仍在重查期间灰置不可点）
         }
         .padding(.bottom, 8)
     }
@@ -582,7 +582,7 @@ struct WaiwangView: View {
 
     // MARK: - 交互
 
-    /// 「删除」：清空输入框与查询计数（原导航栏垃圾桶的逻辑，现下移到并发行最左）
+    /// 「清空」：清空输入框与查询计数（原导航栏垃圾桶的逻辑，现下移到并发行最左）
     private func clearInput() {
         engine.inputText = ""
         engine.total = 0          // 重置查询计数，标题回到输入提示态

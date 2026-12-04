@@ -224,6 +224,10 @@ struct WaybillLayoutSettingsView: View {
                     // 内件专用：全局开关，和编辑页「内件」右边那个是同一个
                     if t.name == WaybillLayoutStore.neijianName {
                         Toggle("打印内件内容", isOn: $printOptions.printNeijian)
+                            .onChange(of: printOptions.printNeijian) { _ in
+                                // 开关直接改全局值，不经过 update()，这里手动让预览跟着变
+                                refreshPreview()
+                            }
                     }
                     if t.canFlip {
                         Toggle("翻转（左边看正序）", isOn: flipBinding(t))

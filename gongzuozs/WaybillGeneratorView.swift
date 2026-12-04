@@ -959,7 +959,14 @@ struct WaybillGeneratorView: View {
             WaybillPreviewView(records: records, startIndex: index)
         case .recognize:
             RecognizeSheet { entries in
-                DispatchQueue.main.async { store.receivers.append(contentsOf: entries) }
+                DispatchQueue.main.async {
+                    // 带单号的直接算已生成，补一个生成时间：列表里不会出现「生成时间 —」
+                    var list = entries
+                    for i in list.indices where !list[i].waybillNo.isEmpty && list[i].createdAt == nil {
+                        list[i].createdAt = Date()
+                    }
+                    store.receivers.append(contentsOf: list)
+                }
             }
         case .printLog:
             // 记录页走下拉弹层：里面点进单轮明细还是导航推入，所以套一层 NavigationView
@@ -1313,7 +1320,7 @@ struct ReceiverEditorView: View {
                                 .frame(height: 96)
                                 .id(editorKey)
                             if pasteText.isEmpty {
-                                Text("粘贴姓名[尾数]、手机号、省市区地址，自动拆到下面")
+                                Text("粘贴姓名[尾数]、手机号、单号、省市区地址，自动拆到下面")
                                     .font(.footnote)
                                     .foregroundColor(.secondary)
                                     .padding(.horizontal, 9)
@@ -1897,12 +1904,12 @@ struct RecognizeSheet: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(footer: Text("支持多段：空行分隔，或每段以「姓名[尾数]」开头。")) {
+                Section(footer: Text("支持多段：空行分隔或按「姓名[尾数]」行分段；13 位单号（1/8/9 开头）会自动认到对应收件人，行尾文字当内件。")) {
                     ZStack(alignment: .topLeading) {
                         TextEditor(text: $text)
                             .frame(minHeight: 180)
                         if text.isEmpty {
-                            Text("粘贴姓名[尾数]、手机号、省市区地址，自动拆到下面")
+                            Text("粘贴姓名[尾数]、手机号、单号、省市区地址，自动拆到下面")
                                 .font(.footnote)
                                 .foregroundColor(.secondary)
                                 .padding(.horizontal, 9)
@@ -1973,19 +1980,19 @@ struct RecognizeSheet: View {
                                         .font(.caption)
                                         .foregroundColor(.secondary)
                                 }
-                                Text([entry.prov, entry.city, entry.county, entry.address]
-                                        .filter { !$0.isEmpty }
-                                        .joined(separator: " "))
-                                    .font(.caption)
-                                    .foregroundColor(.primary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                if !entry.fullAddress.isEmpty {
+                                    Text(entry.fullAddress)
+                                        .font(.caption)
+                                        .foregroundColor(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                             .padding(.vertical, 2)
                         }
                     }
                 }
             }
-            .navigationTitle("粘贴识别")
+            .navigationTitle("批量识别")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {

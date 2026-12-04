@@ -496,7 +496,7 @@ struct NeiwangView: View {
             .padding(.top, 6)
             .padding(.bottom, 8)
 
-            // 第一行：删除（最左） | 并发（居中） | 粘贴（最右）——与外网查询同一套布局
+            // 第一行：清空（最左） | 并发（居中） | 粘贴（最右）——与外网查询同一套布局
             HStack(spacing: 12) {
                 Button {
                     clearInput()
@@ -580,16 +580,16 @@ struct NeiwangView: View {
                     }
                 }
             }
-            // 查询行不再撑满整屏：左边收在「删除」两字之后、右边收在「粘贴」两字之前（两字各约 34pt）
+            // 查询行不再撑满整屏：左边收在「清空」两字之后、右边收在「粘贴」两字之前（两字各约 34pt）
             .padding(.horizontal, 34)
-            // 与上面的「删除/并发/粘贴」那行拉开一点距离（本页 VStack 间距为 0，外网是 10）
+            // 与上面的「清空/并发/粘贴」那行拉开一点距离（本页 VStack 间距为 0，外网是 10）
             .padding(.top, 10)
         }
         // 查询行与统计行之间留出一行空白（与外网查询一致）
         .padding(.horizontal).padding(.top, 0).padding(.bottom, 20)
     }
 
-    /// 「删除」：清空输入框与查询结果（原导航栏垃圾桶逻辑，现下移到并发行最左）
+    /// 「清空」：清空输入框与查询结果（原导航栏垃圾桶逻辑，现下移到并发行最左）
     private func clearInput() {
         engine.inputText = ""
         engine.results = []
